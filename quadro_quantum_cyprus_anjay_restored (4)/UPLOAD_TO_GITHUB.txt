@@ -1,0 +1,41 @@
+ANJAY AI — UPDATE THE EXISTING GITHUB / RENDER SITE
+
+1. Extract quadro_quantum_cyprus_anjay_restored.zip on Windows.
+2. Open your GitHub repository:
+   https://github.com/preetidwivedi830-cmyk/Quadro-Quantum-Cyprus
+3. Open the existing folder named: quadro_quantum_cyprus
+4. Inside that folder choose Add file -> Upload files.
+5. Open the extracted quadro_quantum_cyprus folder on your PC.
+6. Select ALL FILES AND FOLDERS INSIDE IT (app, static, sm1.py ... sm20.py,
+   sm19.py, sm21_router.py, memory_engine.py, etc.) and upload those contents.
+   Do NOT upload the outer quadro_quantum_cyprus folder into itself.
+7. Commit changes to the main branch.
+8. Render should automatically redeploy the existing service.
+
+KEEP THESE RENDER SETTINGS:
+Root Directory: quadro_quantum_cyprus
+Build Command: pip install -r requirements.txt
+Start Command: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+
+KEEP YOUR API VALUES IN RENDER -> ENVIRONMENT ONLY.
+Expected variable names:
+GEMINI_API_KEY
+GROQ_API_KEY
+OPENROUTER_API_KEY
+META_API_KEY
+WOLFRAM_APP_ID
+POLLINATIONS_API_KEY
+NEWS_API_KEY (optional)
+
+Never upload real API keys or .env to GitHub. The package contains only empty
+placeholders. The saved Anjay program uses its Pollinations integration for both
+image and video requests; no separate video provider was found in that source.
+
+IMPORTANT LIMITATIONS:
+- Render Free is CPU-only; it cannot use your PC's RTX 3050.
+- Hosted SM19 modes use lower preview limits. Run your high-resolution/GPU jobs
+  locally using your original programs.
+- Render Free storage is ephemeral; memory/files may be lost after restart or deploy.
+- No individual login or billing system is included yet; use the included API
+  rate limits and do not publish the link widely until access control is added.
+- The separate neuron checkpoint/weights are not included in this ZIP.

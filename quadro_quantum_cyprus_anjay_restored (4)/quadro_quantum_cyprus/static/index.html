@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quadro Quantum Cyprus — Anjay AI</title>
+<meta name="description" content="Explore Anjay AI: intelligent chat, media generation and scientific computing.">
+<style>
+:root{color-scheme:dark;--bg:#070707;--panel:#101010;--line:#262626;--muted:#999;--white:#f5f5f5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--white);font:15px/1.5 Inter,ui-sans-serif,system-ui,Segoe UI,sans-serif}
+a{color:inherit;text-decoration:none}.shell{display:grid;grid-template-columns:248px 1fr;min-height:100vh}
+aside{border-right:1px solid var(--line);padding:26px 18px;background:#090909;display:flex;flex-direction:column;gap:28px}
+.brand{font-size:17px;font-weight:800;letter-spacing:.12em}.brand small{display:block;color:var(--muted);font-size:10px;letter-spacing:.22em;margin-top:3px}
+.nav{display:grid;gap:7px}.nav button{background:transparent;border:1px solid transparent;color:#bbb;text-align:left;padding:11px 13px;border-radius:9px;cursor:pointer}.nav button.active,.nav button:hover{background:#171717;border-color:#333;color:white}
+.status{margin-top:auto;border:1px solid var(--line);border-radius:12px;padding:13px;color:var(--muted);font-size:12px}.dot{display:inline-block;width:7px;height:7px;background:#eee;border-radius:50%;margin-right:8px}
+main{padding:38px clamp(18px,4vw,58px);max-width:1400px;width:100%;margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:38px}.eyebrow{font-size:11px;letter-spacing:.24em;color:#aaa;text-transform:uppercase}.pill{border:1px solid #333;border-radius:99px;padding:7px 12px;color:#bbb;font-size:12px}
+h1{font-size:clamp(36px,6vw,66px);line-height:1.02;letter-spacing:-.055em;margin:14px 0}.lead{color:#aaa;max-width:650px;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:32px 0}.tile,.panel{background:linear-gradient(145deg,#141414,#0c0c0c);border:1px solid var(--line);border-radius:15px;padding:20px}.tile h3{margin:8px 0}.tile p{color:var(--muted);font-size:13px;margin:0}.tile .symbol{font-size:22px;color:#fff}
+.panel{margin-top:18px}.panelhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:15px}.panel h2{font-size:18px;margin:0}.muted{color:var(--muted);font-size:12px}
+.chatbox{height:310px;overflow:auto;border:1px solid #222;background:#080808;border-radius:10px;padding:15px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:88%;padding:11px 13px;border-radius:11px;white-space:pre-wrap}.chatattachment{display:block;margin-top:10px;color:#d9e9ff;text-decoration:underline;overflow-wrap:anywhere}.chatmedia{display:block;max-width:min(100%,520px);max-height:360px;border-radius:10px;margin-top:10px}.user{align-self:flex-end;background:#eee;color:#080808}.bot{align-self:flex-start;background:#171717;border:1px solid #292929}
+form{display:flex;gap:9px;margin-top:11px}input,select{min-width:0;flex:1;background:#080808;border:1px solid #333;color:white;border-radius:9px;padding:13px;font:inherit}button.primary{background:#f3f3f3;color:#080808;border:0;border-radius:9px;padding:12px 18px;font-weight:700;cursor:pointer}button.primary:disabled{opacity:.45;cursor:wait}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}.tab{border:1px solid #333;background:#0b0b0b;color:#bbb;border-radius:99px;padding:8px 13px;cursor:pointer}.tab.active{background:white;color:black}
+.section{display:none}.section.active{display:block}.mediaresult img,.mediaresult video{max-width:100%;max-height:420px;border-radius:12px;margin-top:14px}
+.footer{color:#666;font-size:11px;margin-top:30px}.provider-list{display:flex;flex-wrap:wrap;gap:8px}.provider-pill{border:1px solid #333;border-radius:999px;padding:6px 10px;color:#aaa;font-size:12px}.provider-pill.ready{border-color:#48664f;color:#c4e2c9}
+@media(max-width:850px){.shell{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid var(--line);padding:15px;gap:13px}.nav{grid-template-columns:repeat(5,1fr)}.nav button{text-align:center;padding:9px 4px;font-size:12px}.status{display:none}.grid{grid-template-columns:1fr}.top{margin-bottom:26px}}
+</style>
+</head>
+<body>
+<div class="shell">
+<aside>
+  <div class="brand">QUADRO QUANTUM CYPRUS<small>ANJAY AI PLATFORM</small></div>
+  <nav class="nav">
+    <button class="active" data-page="overview">Overview</button>
+    <button data-page="chat">AI Workspace</button>
+    <button data-page="gallery">Media Lab</button>
+    <button data-page="sm19">SM19 Lab</button>
+    <button data-page="pricing">Pricing</button>
+  </nav>
+  <div class="status"><div><span class="dot"></span><b id="health">Checking system</b></div><div style="margin-top:8px">Anjay AI web interface</div></div>
+</aside>
+<main>
+  <div class="top"><div class="eyebrow">Independent AI workspace / 01</div><div class="pill">BLACK / WHITE EDITION</div></div>
+
+  <section class="section active" id="overview">
+    <div class="eyebrow">QUADRO QUANTUM CYPRUS</div>
+    <h1>Think beyond<br>the ordinary.</h1>
+    <p class="lead">Meet Anjay AI — an assistant built around intelligent conversation, creative media generation and scientific computing.</p>
+    <div class="grid">
+      <article class="tile"><div class="symbol">◈</div><h3>AI Assistant</h3><p>Chat with Anjay through its language-model interface.</p></article>
+      <article class="tile"><div class="symbol">▧</div><h3>Media Generation</h3><p>Generate images and video through the configured media provider.</p></article>
+      <article class="tile"><div class="symbol">⌬</div><h3>SM Science</h3><p>Your SM1–SM20 programs, SM21 router and SM19 renderer are connected to the web workspace.</p></article>
+    </div>
+    <div class="panel"><div class="panelhead"><h2>Enter the workspace</h2><span class="muted">ANJAY / READY</span></div><p class="lead">Ask questions, explore ideas or create media from one interface.</p><button class="primary" onclick="showPage('chat')">Open AI Workspace →</button></div>
+    <div class="panel"><div class="panelhead"><h2>Connected providers</h2><span class="muted">KEYS ARE NEVER DISPLAYED</span></div><div class="provider-list" id="provider-list"><span class="muted">Checking Render environment…</span></div></div>
+    <div class="footer">Capabilities depend on configured API providers and connected SM modules. No sample outputs are presented as live results.</div>
+  </section>
+
+  <section class="section" id="chat">
+    <div class="eyebrow">ANJAY CORE / CHAT</div><h1 style="font-size:44px">AI Workspace</h1>
+    <p class="lead">Chat interface connected to the Anjay web backend.</p>
+    <div class="panel"><div class="panelhead"><h2>Conversation</h2><span class="muted" id="route">Waiting for input</span></div>
+      <div class="chatbox" id="chatbox"><div class="msg bot">Anjay online. What would you like to work on?</div></div>
+      <form id="chatform"><select id="chatmode" aria-label="Assistant mode" style="flex:0 0 145px"><option value="chat">Chat</option><option value="code">Code generation</option></select><input id="message" placeholder="Message Anjay..." autocomplete="off" required><button class="primary">Send</button></form>
+    </div>
+  </section>
+
+  <section class="section" id="gallery">
+    <div class="eyebrow">GENERATIVE MEDIA / LAB</div><h1 style="font-size:44px">Media Lab</h1>
+    <p class="lead">Create images or video using the Pollinations integration from your source project.</p>
+    <div class="panel">
+      <div class="tabs"><button class="tab active" data-kind="image">Image</button><button class="tab" data-kind="video">Video</button></div>
+      <form id="mediaform" style="margin-top:18px"><input id="mediaprompt" placeholder="Describe what Anjay should generate..." required><button class="primary">Generate</button></form>
+      <div class="muted" id="media-status" style="margin-top:12px">Media provider status is checked on the server.</div><div class="mediaresult" id="mediaresult"></div>
+    </div>
+  </section>
+
+
+  <section class="section" id="sm19">
+    <div class="eyebrow">ANJAY SCIENCE MODULE / 19</div><h1 style="font-size:44px">SM19 Lab</h1>
+    <p class="lead">Run your existing SM19 scientific renderer on the server's CPU. Hosted jobs use conservative preview settings; full GPU workloads remain on your PC.</p>
+    <div class="panel">
+      <div class="panelhead"><h2>SM19 scientific renderer</h2><span class="muted" id="sm19-health">Checking SM19…</span></div>
+      <label for="sm19mode" class="muted">Simulation / calculation</label>
+      <select id="sm19mode" style="width:100%;margin:8px 0 12px">
+        <option value="stellar_temperature">Sun effective temperature</option>
+        <option value="big_bang_expansion_video">Big Bang-style hot-plasma expansion video</option>
+        <option value="blackbody_spectrum">Blackbody spectrum</option>
+        <option value="thermal_map">Thermal map</option>
+        <option value="solar_system">Solar system</option>
+        <option value="rotating_star_animation">Rotating star animation</option>
+        <option value="eagle_nebula">Eagle Nebula render</option>
+        <option value="nebula_model">Nebula render</option>
+        <option value="nebula_video">Nebula fly-through video</option>
+        <option value="schwarzschild_black_hole_image">Schwarzschild black-hole render</option>
+        <option value="schwarzschild_black_hole_video">Black-hole video</option>
+        <option value="black_hole_accretion_video">Black-hole accretion video</option>
+        <option value="black_hole_particle_video">Black-hole particle video</option>
+        <option value="nasa_black_hole_video">NASA black-hole video (archive)</option>
+        <option value="local_supernova_video">Local supernova video</option>
+        <option value="nasa_supernova_time_lapse">NASA supernova time-lapse</option>
+        <option value="nasa_kepler_supernova_lifecycle">NASA Kepler supernova lifecycle</option>
+        <option value="horsehead_nebula">Horsehead Nebula</option>
+        <option value="jpl_horizons_vectors">JPL Horizons vectors</option>
+        <option value="nasa_apod">NASA Astronomy Picture of the Day data</option>
+        <option value="universe_body_image">SM19 3D universe body image</option>
+        <option value="universe_body_video">SM19 3D universe body video</option>
+        <option value="equation_surface">3D equation surface</option>
+        <option value="gravity_field">Gravity field</option>
+        <option value="radiation_rays">Radiation rays</option>
+      </select>
+      <label for="sm19prompt" class="muted">Request details (optional)</label>
+      <input id="sm19prompt" placeholder="e.g. temperature 5778 K; equation x^2+y^2+z^2=4; body_type=planet" style="width:100%;margin:8px 0 12px">
+      <button class="primary" id="sm19run">Run SM19</button>
+      <div class="muted" id="sm19-status" style="margin-top:12px">SM19 runs your local equation and renderer code; cloud execution is CPU-only.</div>
+      <div class="mediaresult" id="sm19result"></div>
+      <pre id="sm19-json" style="white-space:pre-wrap;overflow:auto;max-height:340px;color:#ddd;background:#070707;padding:12px;border-radius:10px"></pre>
+    </div>
+    <div class="panel">
+      <div class="panelhead"><h2>Physics calculations</h2><span class="muted">SM19 existing equation engine</span></div>
+      <p class="muted">Enter SI values. Missing values are not invented by the engine.</p>
+      <form id="sm19compute" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
+        <input id="sm19mass" type="number" step="any" placeholder="Mass (kg) e.g. 1.98847e30">
+        <input id="sm19radius" type="number" step="any" placeholder="Radius (m) e.g. 6.957e8">
+        <input id="sm19temp" type="number" step="any" placeholder="Temperature (K) e.g. 5778">
+        <input id="sm19lum" type="number" step="any" placeholder="Luminosity (W)">
+        <input id="sm19distance" type="number" step="any" placeholder="Distance (m)">
+        <button class="primary" type="submit">Calculate with SM19</button>
+      </form>
+      <pre id="sm19compute-result" style="white-space:pre-wrap;overflow:auto;max-height:320px;color:#ddd;background:#070707;padding:12px;border-radius:10px;margin-top:12px"></pre>
+    </div>
+    <div class="panel">
+      <div class="panelhead"><h2>Original SM1–SM20 engine console</h2><span class="muted" id="sm-engine-status">Checking modules…</span></div>
+      <p class="muted">This calls methods from your original SM programs. Choose a module and operation, then supply the parameters expected by that method. No replacement calculation engine is used.</p>
+      <label for="sm-module" class="muted">SM module</label>
+      <select id="sm-module" style="width:100%;margin:8px 0 12px"></select>
+      <label for="sm-operation" class="muted">Operation</label>
+      <select id="sm-operation" style="width:100%;margin:8px 0 12px"></select>
+      <label for="sm-parameters" class="muted">Parameters (JSON)</label>
+      <textarea id="sm-parameters" rows="5" spellcheck="false" style="width:100%;margin:8px 0 12px;background:#080808;color:#eee;border:1px solid var(--line);border-radius:10px;padding:12px;font:13px ui-monospace,monospace">{}</textarea>
+      <button class="primary" id="sm-execute">Run original SM program</button>
+      <div class="muted" id="sm-execute-status" style="margin-top:12px">Select an operation to load its example parameters.</div>
+      <pre id="sm-execute-result" style="white-space:pre-wrap;overflow:auto;max-height:340px;color:#ddd;background:#070707;padding:12px;border-radius:10px;margin-top:12px"></pre>
+    </div>
+  </section>
+
+  <section class="section" id="pricing">
+    <div class="eyebrow">ACCESS / PLANS</div><h1 style="font-size:44px">Pricing</h1>
+    <p class="lead">Plan structure is a placeholder until you decide your actual pricing and usage limits.</p>
+    <div class="grid">
+      <article class="tile"><div class="eyebrow">STARTER</div><h3>Free</h3><p>Define included chat and media limits before launch.</p></article>
+      <article class="tile"><div class="eyebrow">ADVANCED</div><h3>Pro</h3><p>Define premium features, quotas and price.</p></article>
+      <article class="tile"><div class="eyebrow">CUSTOM</div><h3>Research</h3><p>Define access to advanced scientific workflows.</p></article>
+    </div>
+  </section>
+</main>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+function showPage(id){document.querySelectorAll('.section').forEach(x=>x.classList.toggle('active',x.id===id));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===id))}
+document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>showPage(b.dataset.page)));
+let mediaKind='image';
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{mediaKind=b.dataset.kind;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b))}));
+const sessionId=(()=>{let id=localStorage.getItem('anjay.session');if(!id){id=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+'-'+Math.random());localStorage.setItem('anjay.session',id)}return id})();
+async function loadHealth(){try{const r=await fetch('/api/health');const d=await r.json();$('#health').textContent=d.status==='online'?'System online':'Offline';const p=d.providers||{};$('#media-status').textContent=p.pollinations?'Media provider configured':'Add POLLINATIONS_API_KEY in Render Environment';$('#sm19-health').textContent=d.programs&&d.programs.sm19_source?'SM19 source present':'SM19 unavailable';const names={gemini:'Gemini',groq:'Groq',openrouter:'OpenRouter',meta:'Meta',wolfram:'Wolfram',pollinations:'Pollinations image/video',news:'NewsAPI'};const box=$('#provider-list');if(box){box.innerHTML='';Object.entries(names).forEach(([key,label])=>{const chip=document.createElement('span');chip.className='provider-pill'+(p[key]?' ready':'');chip.textContent=label+': '+(p[key]?'configured':'not configured');box.appendChild(chip)})}}catch{$('#health').textContent='Backend unavailable';$('#sm19-health').textContent='Backend unavailable';const box=$('#provider-list');if(box)box.textContent='Backend unavailable'}}
+loadHealth();
+function addMsg(text,who){const el=document.createElement('div');el.className='msg '+who;let payload=null;if(who==='bot'&&typeof text==='string'&&text.trim().startsWith('{')){try{payload=JSON.parse(text)}catch{}}if(payload&&typeof payload==='object'){const summary=document.createElement('div');summary.textContent=JSON.stringify(payload,null,2);el.appendChild(summary);[['media_url','Generated output'],['preview_url','Preview'],['report_url','Calculation report']].forEach(([key,label])=>{const value=payload[key];if(typeof value!=='string'||!value.startsWith('/api/generated/'))return;const link=document.createElement('a');link.className='chatattachment';link.href=value;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open '+label;el.appendChild(link);if(key==='media_url'&&/\.(mp4|webm|gif|png|jpe?g|webp)(?:$|\?)/i.test(value)){let media;if(/\.(mp4|webm)(?:$|\?)/i.test(value)){media=document.createElement('video');media.controls=true}else{media=document.createElement('img');media.alt='Anjay scientific output'}media.className='chatmedia';media.src=value;el.appendChild(media)}})}else{el.textContent=text}$('#chatbox').appendChild(el);$('#chatbox').scrollTop=$('#chatbox').scrollHeight}
+$('#chatform').addEventListener('submit',async e=>{e.preventDefault();const input=$('#message'),text=input.value.trim();if(!text)return;addMsg(text,'user');input.value='';const btn=e.submitter;btn.disabled=true;$('#route').textContent='Thinking…';const mode=$('#chatmode').value;try{const endpoint=mode==='code'?'/api/code':'/api/chat';const payload=mode==='code'?{prompt:text}:{message:text};const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Anjay-Session':sessionId},body:JSON.stringify(payload)});const d=await r.json();let answer=d.reply||d.detail||'No response';if(typeof answer!=='string')answer=JSON.stringify(answer,null,2);addMsg(answer,'bot');$('#route').textContent=d.route||'Anjay';}catch{addMsg('Could not reach the Anjay backend.','bot');$('#route').textContent='Connection error'}finally{btn.disabled=false}});
+
+$('#sm19run').addEventListener('click',async()=>{const btn=$('#sm19run'),mode=$('#sm19mode').value,prompt=$('#sm19prompt').value.trim();btn.disabled=true;$('#sm19-status').textContent='SM19 is running…';$('#sm19result').innerHTML='';$('#sm19-json').textContent='';try{const r=await fetch('/api/sm19/render',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode,prompt,parameters:{}})});const d=await r.json();if(!r.ok)throw new Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail||d));$('#sm19-json').textContent=JSON.stringify(d.result||d,null,2);if(d.media_url){const ext=(d.filename||'').split('.').pop().toLowerCase();let el;if(['mp4','webm'].includes(ext)){el=document.createElement('video');el.controls=true}else if(ext==='gif'){el=document.createElement('img')}else{el=document.createElement('img')}el.src=d.media_url;$('#sm19result').appendChild(el)}$('#sm19-status').textContent='SM19 completed: '+d.mode}catch(err){$('#sm19-status').textContent='SM19 error: '+err.message}finally{btn.disabled=false}});
+$('#sm19compute').addEventListener('submit',async e=>{e.preventDefault();const properties={};[['mass_kg','sm19mass'],['radius_m','sm19radius'],['temperature_K','sm19temp'],['luminosity_W','sm19lum'],['distance_m','sm19distance']].forEach(([k,id])=>{const v=$('#'+id).value;if(v!=='')properties[k]=Number(v)});$('#sm19compute-result').textContent='Calculating…';try{const r=await fetch('/api/sm19/compute',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({properties,spectrum_points:256})});const d=await r.json();if(!r.ok)throw new Error(JSON.stringify(d.detail||d));$('#sm19compute-result').textContent=JSON.stringify(d,null,2)}catch(err){$('#sm19compute-result').textContent='SM19 calculation error: '+err.message}});
+
+
+let smCatalog={};
+const smExamples={
+  'sm1|factorial':{n:10},
+  'sm1|combination':{n:10,k:3},
+  'sm3|schwarzschild_radius':{mass:1.98847e31},
+  'sm4|black_hole_report':{mass:1.98847e31},
+  'sm8|effective_temperature':{luminosity:3.828e26,radius:6.957e8},
+  'sm9|calculate':{operation:'wien',temperature:5778},
+  'sm10|calculate':{operation:'plasma_frequency',density:1e18},
+  'sm11|calculate':{operation:'age',redshift:2},
+  'sm12|run':{operation:'bell_state',index:0},
+  'sm14|analyze_object':{mass:1.98847e30,radius:6.957e8},
+  'sm15|symbolic_calculate':{expression:'x^2-1',calculation:'simplify'},
+  'sm18|prepare_bell_state':{qubits:2,shots:1000},
+  'sm19|sm19_compute_physics':{properties:{mass_kg:1.98847e30,radius_m:6.957e8,temperature_K:5778}},
+  'sm19|execute_request':{mode:'solar_system'},
+  'sm20|run':{positions:[[0,0,0],[1,0,0]],velocities:[[0,0,0],[0,1,0]],masses:[1,0.001],steps:10}
+};
+function smModuleChanged(){const m=$('#sm-module').value;const sel=$('#sm-operation');sel.innerHTML='';const classes=smCatalog[m]||{};Object.entries(classes).forEach(([cls,ops])=>ops.forEach(op=>{const o=document.createElement('option');o.value=op;o.textContent=cls+' · '+op;sel.appendChild(o)}));smOperationChanged()}
+function smOperationChanged(){const k=$('#sm-module').value+'|'+$('#sm-operation').value;$('#sm-parameters').value=JSON.stringify(smExamples[k]||{},null,2);$('#sm-execute-status').textContent='Edit the JSON values for this operation, then run it.'}
+async function loadSMCatalog(){try{const r=await fetch('/api/sm/catalog');const d=await r.json();smCatalog=d.modules||{};const modules=Object.keys(smCatalog);$('#sm-engine-status').textContent=modules.length+' modules in console';const sel=$('#sm-module');sel.innerHTML='';modules.forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=m.toUpperCase();sel.appendChild(o)});smModuleChanged();}catch(e){$('#sm-engine-status').textContent='Could not load SM module catalogue'}}
+$('#sm-module').addEventListener('change',smModuleChanged);
+$('#sm-operation').addEventListener('change',smOperationChanged);
+$('#sm-execute').addEventListener('click',async()=>{const btn=$('#sm-execute');btn.disabled=true;$('#sm-execute-status').textContent='Running your original module…';$('#sm-execute-result').textContent='';try{let parameters=JSON.parse($('#sm-parameters').value||'{}');const r=await fetch('/api/sm/execute',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({module:$('#sm-module').value,operation:$('#sm-operation').value,parameters})});const d=await r.json();if(!r.ok)throw new Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail||d));$('#sm-execute-result').textContent=JSON.stringify(d,null,2);$('#sm-execute-status').textContent='Completed: '+d.module.toUpperCase()+'.'+d.operation;}catch(err){$('#sm-execute-status').textContent='SM operation error: '+err.message}finally{btn.disabled=false}});
+loadSMCatalog();
+
+$('#mediaform').addEventListener('submit',async e=>{e.preventDefault();const prompt=$('#mediaprompt').value.trim();if(!prompt)return;$('#media-status').textContent='Generating…';$('#mediaresult').innerHTML='';const btn=e.submitter;btn.disabled=true;try{const r=await fetch('/api/media',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,media_type:mediaKind})});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Generation failed');const el=mediaKind==='image'?document.createElement('img'):document.createElement('video');el.src=d.url;if(mediaKind==='video')el.controls=true;$('#mediaresult').appendChild(el);$('#media-status').textContent='Generation complete';}catch(err){$('#media-status').textContent=err.message}finally{btn.disabled=false}});
+</script>
+</body></html>
