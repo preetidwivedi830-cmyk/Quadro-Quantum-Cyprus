@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 load_dotenv()
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 MEDIA_DIR = BASE_DIR / "media_output"
 MEDIA_DIR.mkdir(exist_ok=True)
