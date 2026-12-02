@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quadro Quantum Cyprus — Anjay AI</title>
+<meta name="description" content="Explore Anjay AI: intelligent chat, media generation and scientific computing.">
+<style>
+:root{color-scheme:dark;--bg:#070707;--panel:#101010;--line:#262626;--muted:#999;--white:#f5f5f5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--white);font:15px/1.5 Inter,ui-sans-serif,system-ui,Segoe UI,sans-serif}
+a{color:inherit;text-decoration:none}.shell{display:grid;grid-template-columns:248px 1fr;min-height:100vh}
+aside{border-right:1px solid var(--line);padding:26px 18px;background:#090909;display:flex;flex-direction:column;gap:28px}
+.brand{font-size:17px;font-weight:800;letter-spacing:.12em}.brand small{display:block;color:var(--muted);font-size:10px;letter-spacing:.22em;margin-top:3px}
+.nav{display:grid;gap:7px}.nav button{background:transparent;border:1px solid transparent;color:#bbb;text-align:left;padding:11px 13px;border-radius:9px;cursor:pointer}.nav button.active,.nav button:hover{background:#171717;border-color:#333;color:white}
+.status{margin-top:auto;border:1px solid var(--line);border-radius:12px;padding:13px;color:var(--muted);font-size:12px}.dot{display:inline-block;width:7px;height:7px;background:#eee;border-radius:50%;margin-right:8px}
+main{padding:38px clamp(18px,4vw,58px);max-width:1400px;width:100%;margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:38px}.eyebrow{font-size:11px;letter-spacing:.24em;color:#aaa;text-transform:uppercase}.pill{border:1px solid #333;border-radius:99px;padding:7px 12px;color:#bbb;font-size:12px}
+h1{font-size:clamp(36px,6vw,66px);line-height:1.02;letter-spacing:-.055em;margin:14px 0}.lead{color:#aaa;max-width:650px;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:32px 0}.tile,.panel{background:linear-gradient(145deg,#141414,#0c0c0c);border:1px solid var(--line);border-radius:15px;padding:20px}.tile h3{margin:8px 0}.tile p{color:var(--muted);font-size:13px;margin:0}.tile .symbol{font-size:22px;color:#fff}
+.panel{margin-top:18px}.panelhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:15px}.panel h2{font-size:18px;margin:0}.muted{color:var(--muted);font-size:12px}
+.chatbox{height:310px;overflow:auto;border:1px solid #222;background:#080808;border-radius:10px;padding:15px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:88%;padding:11px 13px;border-radius:11px;white-space:pre-wrap}.user{align-self:flex-end;background:#eee;color:#080808}.bot{align-self:flex-start;background:#171717;border:1px solid #292929}
+form{display:flex;gap:9px;margin-top:11px}input,select{min-width:0;flex:1;background:#080808;border:1px solid #333;color:white;border-radius:9px;padding:13px;font:inherit}button.primary{background:#f3f3f3;color:#080808;border:0;border-radius:9px;padding:12px 18px;font-weight:700;cursor:pointer}button.primary:disabled{opacity:.45;cursor:wait}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}.tab{border:1px solid #333;background:#0b0b0b;color:#bbb;border-radius:99px;padding:8px 13px;cursor:pointer}.tab.active{background:white;color:black}
+.section{display:none}.section.active{display:block}.mediaresult img,.mediaresult video{max-width:100%;max-height:420px;border-radius:12px;margin-top:14px}
+.footer{color:#666;font-size:11px;margin-top:30px}
+@media(max-width:850px){.shell{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid var(--line);padding:15px;gap:13px}.nav{grid-template-columns:repeat(4,1fr)}.nav button{text-align:center;padding:9px 4px;font-size:12px}.status{display:none}.grid{grid-template-columns:1fr}.top{margin-bottom:26px}}
+</style>
+</head>
+<body>
+<div class="shell">
+<aside>
+  <div class="brand">QUADRO QUANTUM CYPRUS<small>ANJAY AI PLATFORM</small></div>
+  <nav class="nav">
+    <button class="active" data-page="overview">Overview</button>
+    <button data-page="chat">AI Workspace</button>
+    <button data-page="gallery">Media Lab</button>
+    <button data-page="pricing">Pricing</button>
+  </nav>
+  <div class="status"><div><span class="dot"></span><b id="health">Checking system</b></div><div style="margin-top:8px">Anjay AI web interface</div></div>
+</aside>
+<main>
+  <div class="top"><div class="eyebrow">Independent AI workspace / 01</div><div class="pill">BLACK / WHITE EDITION</div></div>
+
+  <section class="section active" id="overview">
+    <div class="eyebrow">QUADRO QUANTUM CYPRUS</div>
+    <h1>Think beyond<br>the ordinary.</h1>
+    <p class="lead">Meet Anjay AI — an assistant built around intelligent conversation, creative media generation and scientific computing.</p>
+    <div class="grid">
+      <article class="tile"><div class="symbol">◈</div><h3>AI Assistant</h3><p>Chat with Anjay through its language-model interface.</p></article>
+      <article class="tile"><div class="symbol">▧</div><h3>Media Generation</h3><p>Generate images and video through the configured media provider.</p></article>
+      <article class="tile"><div class="symbol">⌬</div><h3>SM Science</h3><p>Scientific-first routing designed for the SM engine integration.</p></article>
+    </div>
+    <div class="panel"><div class="panelhead"><h2>Enter the workspace</h2><span class="muted">ANJAY / READY</span></div><p class="lead">Ask questions, explore ideas or create media from one interface.</p><button class="primary" onclick="showPage('chat')">Open AI Workspace →</button></div>
+    <div class="footer">Capabilities depend on configured API providers and connected SM modules. No sample outputs are presented as live results.</div>
+  </section>
+
+  <section class="section" id="chat">
+    <div class="eyebrow">ANJAY CORE / CHAT</div><h1 style="font-size:44px">AI Workspace</h1>
+    <p class="lead">Chat interface connected to the Anjay web backend.</p>
+    <div class="panel"><div class="panelhead"><h2>Conversation</h2><span class="muted" id="route">Waiting for input</span></div>
+      <div class="chatbox" id="chatbox"><div class="msg bot">Anjay online. What would you like to work on?</div></div>
+      <form id="chatform"><input id="message" placeholder="Message Anjay..." autocomplete="off" required><button class="primary">Send</button></form>
+    </div>
+  </section>
+
+  <section class="section" id="gallery">
+    <div class="eyebrow">GENERATIVE MEDIA / LAB</div><h1 style="font-size:44px">Media Lab</h1>
+    <p class="lead">Create images or video using the Pollinations integration from your source project.</p>
+    <div class="panel">
+      <div class="tabs"><button class="tab active" data-kind="image">Image</button><button class="tab" data-kind="video">Video</button></div>
+      <form id="mediaform" style="margin-top:18px"><input id="mediaprompt" placeholder="Describe what Anjay should generate..." required><button class="primary">Generate</button></form>
+      <div class="muted" id="media-status" style="margin-top:12px">Media provider status is checked on the server.</div><div class="mediaresult" id="mediaresult"></div>
+    </div>
+  </section>
+
+  <section class="section" id="pricing">
+    <div class="eyebrow">ACCESS / PLANS</div><h1 style="font-size:44px">Pricing</h1>
+    <p class="lead">Plan structure is a placeholder until you decide your actual pricing and usage limits.</p>
+    <div class="grid">
+      <article class="tile"><div class="eyebrow">STARTER</div><h3>Free</h3><p>Define included chat and media limits before launch.</p></article>
+      <article class="tile"><div class="eyebrow">ADVANCED</div><h3>Pro</h3><p>Define premium features, quotas and price.</p></article>
+      <article class="tile"><div class="eyebrow">CUSTOM</div><h3>Research</h3><p>Define access to advanced scientific workflows.</p></article>
+    </div>
+  </section>
+</main>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+function showPage(id){document.querySelectorAll('.section').forEach(x=>x.classList.toggle('active',x.id===id));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===id))}
+document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>showPage(b.dataset.page)));
+let mediaKind='image';
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{mediaKind=b.dataset.kind;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b))}));
+async function loadHealth(){try{const r=await fetch('/api/health');const d=await r.json();$('#health').textContent=d.status==='online'?'System online':'Offline';$('#media-status').textContent=d.media_configured?'Media provider configured':'Add POLLINATIONS_API_KEY to enable generation';}catch{$('#health').textContent='Backend unavailable'}}
+loadHealth();
+function addMsg(text,who){const el=document.createElement('div');el.className='msg '+who;el.textContent=text;$('#chatbox').appendChild(el);$('#chatbox').scrollTop=$('#chatbox').scrollHeight}
+$('#chatform').addEventListener('submit',async e=>{e.preventDefault();const input=$('#message'),text=input.value.trim();if(!text)return;addMsg(text,'user');input.value='';const btn=e.submitter;btn.disabled=true;$('#route').textContent='Thinking…';try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text})});const d=await r.json();addMsg(d.reply||d.detail||'No response','bot');$('#route').textContent=d.route||'Anjay';}catch{addMsg('Could not reach the Anjay backend.','bot');$('#route').textContent='Connection error'}finally{btn.disabled=false}});
+$('#mediaform').addEventListener('submit',async e=>{e.preventDefault();const prompt=$('#mediaprompt').value.trim();if(!prompt)return;$('#media-status').textContent='Generating…';$('#mediaresult').innerHTML='';const btn=e.submitter;btn.disabled=true;try{const r=await fetch('/api/media',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,media_type:mediaKind})});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Generation failed');const el=mediaKind==='image'?document.createElement('img'):document.createElement('video');el.src=d.url;if(mediaKind==='video')el.controls=true;$('#mediaresult').appendChild(el);$('#media-status').textContent='Generation complete';}catch(err){$('#media-status').textContent=err.message}finally{btn.disabled=false}});
+</script>
+</body></html>
