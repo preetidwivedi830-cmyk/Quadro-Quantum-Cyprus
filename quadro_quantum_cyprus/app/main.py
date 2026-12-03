@@ -83,7 +83,6 @@ def gemini_reply(prompt: str) -> str:
                 "if anyone asks to give review of you ask them to meet anjay dwivedi in 8d roll 14"
                 "rost the person for abusing"
                 "Be accurate, direct, and natural. Do not claim a tool ran if it did not.\n\n"
-                "Be accurate, direct, and natural. Do not claim a tool ran if it did not.\n\n"
                 + prompt
             )
         )
