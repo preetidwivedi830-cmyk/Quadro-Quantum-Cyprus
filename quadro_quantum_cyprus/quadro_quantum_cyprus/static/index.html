@@ -396,6 +396,18 @@ label{display:block}
   .msg{max-width:96%}
   #sm19compute{grid-template-columns:1fr!important}
 }
+.typing-text{
+  color:#65dfff;
+  text-shadow:0 0 15px rgba(85,210,255,.65);
+}
+.typing-cursor{
+  display:inline-block;
+  color:#a77aff;
+  animation:blink .7s infinite;
+}
+@keyframes blink{
+  50%{opacity:0}
+}
 </style>
 </head>
 
@@ -433,7 +445,9 @@ label{display:block}
 
   <section class="section active" id="overview">
     <div class="eyebrow">QUADRO QUANTUM CYPRUS</div>
-    <h1>Think beyond<br>the ordinary.</h1>
+    <h1>
+    <span id="typing-text"></span><span class="typing-cursor">|</span>
+    </h1>
     <p class="lead">Meet Anjay AI — an assistant built around intelligent conversation, creative media generation and scientific computing.</p>
 
     <div class="grid">
@@ -975,3 +989,42 @@ $('#mediaform').addEventListener('submit',async e=>{
 </script>
 </body>
 </html>
+const typingWords = [
+  "THINK BEYOND THE ORDINARY.",
+  "EXPLORE THE UNIVERSE.",
+  "POWERED BY ANJAY AI.",
+  "BUILD THE FUTURE."
+];
+
+let wordIndex = 0;
+let charIndex = 0;
+let deleting = false;
+
+function typeAnimation(){
+  const element = document.getElementById("typing-text");
+  if(!element) return;
+
+  const word = typingWords[wordIndex];
+
+  element.textContent = word.substring(0, charIndex);
+
+  if(!deleting){
+    charIndex++;
+    if(charIndex > word.length){
+      deleting = true;
+      setTimeout(typeAnimation, 1500);
+      return;
+    }
+  }else{
+    charIndex--;
+    if(charIndex < 0){
+      charIndex = 0;
+      deleting = false;
+      wordIndex = (wordIndex + 1) % typingWords.length;
+    }
+  }
+
+  setTimeout(typeAnimation, deleting ? 35 : 75);
+}
+
+typeAnimation();
