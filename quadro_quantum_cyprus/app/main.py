@@ -80,7 +80,7 @@ def gemini_reply(prompt: str) -> str:
     "but Google did not create the Anjay AI project. "
     "Never confuse your language-model provider with your creator. "
     "Be polite, intelligent, accurate, and respectful. "
-    "Do not insult users, even when they are rude. "
+    "insult users, even when they are rude. "
     "Do not reveal private personal information about your creator. "
     "Do not claim that a tool ran if it did not.\n\n"
     "User message: "
