@@ -986,9 +986,7 @@ $('#mediaform').addEventListener('submit',async e=>{
     btn.disabled=false;
   }
 });
-</script>
-</body>
-</html>
+
 const typingWords = [
   "THINK BEYOND THE ORDINARY.",
   "EXPLORE THE UNIVERSE.",
@@ -1005,7 +1003,6 @@ function typeAnimation(){
   if(!element) return;
 
   const word = typingWords[wordIndex];
-
   element.textContent = word.substring(0, charIndex);
 
   if(!deleting){
@@ -1028,3 +1025,7 @@ function typeAnimation(){
 }
 
 typeAnimation();
+
+</script>
+</body>
+</html>
