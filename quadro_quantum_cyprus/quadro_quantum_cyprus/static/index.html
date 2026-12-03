@@ -693,6 +693,22 @@ async function loadHealth(){
   }
 }
 loadHealth();
+function typeChatMessage(element, message) {
+  element.textContent = '';
+  let index = 0;
+
+  function typeNext() {
+    if (index >= message.length) return;
+
+    element.textContent += message.charAt(index);
+    index++;
+
+    $('#chatbox').scrollTop = $('#chatbox').scrollHeight;
+    setTimeout(typeNext, 18);
+  }
+
+  typeNext();
+}
 
 function addMsg(text,who){
   const el=document.createElement('div');
@@ -735,12 +751,18 @@ function addMsg(text,who){
       }
     });
   }else{
-    el.textContent=text;
+    el.textContent=who==='bot'?'':text;
   }
 
   $('#chatbox').appendChild(el);
+
+  if(who==='bot'&&!payload){
+    typeChatMessage(el,text);
+  }
+
   $('#chatbox').scrollTop=$('#chatbox').scrollHeight;
 }
+
 
 $('#chatform').addEventListener('submit',async e=>{
   e.preventDefault();
@@ -962,6 +984,7 @@ $('#mediaform').addEventListener('submit',async e=>{
   $('#mediaresult').innerHTML='';
 
   const btn=e.submitter;
+  
   btn.disabled=true;
 
   try{
@@ -1025,7 +1048,22 @@ function typeAnimation(){
 }
 
 typeAnimation();
+function typeChatMessage(element, message) {
+    element.textContent = "";
 
+    let index = 0;
+
+    function typeNext() {
+        if (index < message.length) {
+            element.textContent += message.charAt(index);
+            index++;
+
+            setTimeout(typeNext, 18);
+        }
+    }
+
+    typeNext();
+}
 </script>
 </body>
 </html>
