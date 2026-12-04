@@ -6025,6 +6025,11 @@ def _execute_request_impl(request, bounds=None, resolution=128, config=None, **k
         # is opt-in; SM19 must not require a provider for formulas or existing render modes.
         explicit_local_modes = {"sm_engine_status", "sm_engine_describe", "sm_engine_call", "sm_engine_self_test", "render_scientific_data", "render_scientific_data_video", "render_data_video", "animate_scientific_data", "render_data", "data_render", "visualize_data", "blackbody", "blackbody_spectrum", "planck_spectrum", "thermal", "thermal_map", "thermal_image", "stellar_disk", "star_image", "stellar_thermal_map", "stellar_temperature", "stellar_luminosity", "luminosity", "gravity_field", "radiation_rays", "equation_surface", "rotating_star", "rotating_star_animation", "star_animation", "stellar_rotation", "solar_system", "solar_system_model", "planetary_system", "eagle_nebula", "pillars_of_creation", "jwst_pillars", "webb_pillars", "jwst_nebula", "nebula_video", "nebula_animation", "nebula_fly_through", "nebula_flythrough", "nebula_orbit", "nebula_orbit_video", "nebula", "nebula_model", "render_nebula", "gas_cloud", "horsehead_nebula", "horse_head_nebula", "barnard_33", "jpl_horizons", "jpl_horizons_vectors", "horizons_vectors", "orbital_ephemeris", "jpl_horizons_observer", "horizons_observer", "gaia_bh1", "gaia_bh1_video", "black_hole_gaia_bh1", "blackhole", "black_hole", "black_hole_image", "black_hole_simulation", "blackhole_image", "schwarzschild_black_hole_image", "black_hole_physics_image", "schwarzschild_black_hole_video", "black_hole_physics_video", "black_hole_accretion_video", "schwarzschild_black_hole_video_preset", "black_hole_video_preset", "black_hole_particle_video", "tracer_black_hole_video", "supermassive_black_hole_video", "blackhole_video", "nasa_black_hole_video", "black_hole_nasa_video", "nasa_svs_black_hole", "nasa_supernova_time_lapse", "supernova_time_lapse", "local_supernova_video", "supernova_video", "sn1987a_time_lapse", "nasa_kepler_supernova_lifecycle", "supernova_lifecycle_video", "massive_star_supernova_video", "nasa_search", "nasa_media_search", "nasa_apod", "apod", "autonomous_image", "physics_image", "generate_physics_image", "observation_image", "render_observation", "real_image", "observed_image"}
         explicit_local_modes.add("sm_engine_catalog")
+        explicit_local_modes.update({
+          "sm19_plugin_status",
+          "sm19_plugins",
+          "sm19_plugin_call",
+        })
         if ai_flag and mode not in explicit_local_modes and not _looks_like_implicit_equation(raw_request):
             ai = AnjayAIClient()
             if generate_image and not ai.configured:
@@ -6112,6 +6117,21 @@ def _execute_request_impl(request, bounds=None, resolution=128, config=None, **k
             data_kind=kwargs.get("data_kind", "auto"),
             slice_indices=kwargs.get("slice_indices"), frame_axis=kwargs.get("frame_axis", 0),
             channel=kwargs.get("channel", 0), show=kwargs.get("show", False))
+      if mode in ("sm19_plugin_status", "sm19_plugins"):
+    return sm19_plugin_status(refresh=bool(kwargs.get("refresh", False)))
+
+if mode == "sm19_plugin_call":
+    plugin_name = kwargs.get("plugin")
+    operation_name = kwargs.get("operation")
+
+    if not plugin_name or not operation_name:
+        raise ValueError("sm19_plugin_call requires plugin and operation")
+
+    return sm19_plugin_call(
+        plugin_name,
+        operation_name,
+        parameters=kwargs.get("parameters"),
+    )
     if mode == "sm_engine_catalog":
         return sm19_engine_catalog(kwargs.get("engine_dir"))
     if mode == "sm_engine_status":
@@ -8419,7 +8439,39 @@ def sm19_gpu_science_self_test(output_dir=None, require_gpu=True):
     (out/"self_test_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
+# SM19 Unified Plugin API
+_SM19_PLUGIN_REGISTRY = None
+_SM19_PLUGIN_REGISTRY_LOCK = threading.RLock()
 
+
+def _sm19_get_plugin_registry(refresh=False):
+    global _SM19_PLUGIN_REGISTRY
+
+    with _SM19_PLUGIN_REGISTRY_LOCK:
+        if refresh or _SM19_PLUGIN_REGISTRY is None:
+            from sm19_plugins import (
+                SM19PluginRegistry,
+                register_builtin_plugins,
+            )
+
+            registry = SM19PluginRegistry()
+            register_builtin_plugins(registry, sys.modules[__name__])
+            registry.discover()
+            _SM19_PLUGIN_REGISTRY = registry
+
+        return _SM19_PLUGIN_REGISTRY
+
+
+def sm19_plugin_status(refresh=False):
+    return _sm19_get_plugin_registry(refresh=refresh).status()
+
+
+def sm19_plugin_call(plugin, operation, parameters=None):
+    return _sm19_get_plugin_registry().call(
+        plugin,
+        operation,
+        parameters or {},
+    )
 if __name__ == "__main__":
     print("SM19 Scientific Astrophysics Renderer — standalone test")
     print(json.dumps(sm19_self_test(),indent=2,default=str))
