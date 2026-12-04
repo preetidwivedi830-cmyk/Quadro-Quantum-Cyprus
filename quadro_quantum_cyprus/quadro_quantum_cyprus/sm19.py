@@ -6117,21 +6117,27 @@ def _execute_request_impl(request, bounds=None, resolution=128, config=None, **k
             data_kind=kwargs.get("data_kind", "auto"),
             slice_indices=kwargs.get("slice_indices"), frame_axis=kwargs.get("frame_axis", 0),
             channel=kwargs.get("channel", 0), show=kwargs.get("show", False))
-      if mode in ("sm19_plugin_status", "sm19_plugins"):
-    return sm19_plugin_status(refresh=bool(kwargs.get("refresh", False)))
 
-if mode == "sm19_plugin_call":
-    plugin_name = kwargs.get("plugin")
-    operation_name = kwargs.get("operation")
+    if mode in ("sm19_plugin_status", "sm19_plugins"):
+        return sm19_plugin_status(
+            refresh=bool(kwargs.get("refresh", False))
+        )
 
-    if not plugin_name or not operation_name:
-        raise ValueError("sm19_plugin_call requires plugin and operation")
+    if mode == "sm19_plugin_call":
+        plugin_name = kwargs.get("plugin")
+        operation_name = kwargs.get("operation")
 
-    return sm19_plugin_call(
-        plugin_name,
-        operation_name,
-        parameters=kwargs.get("parameters"),
-    )
+        if not plugin_name or not operation_name:
+            raise ValueError(
+                "sm19_plugin_call requires plugin and operation"
+            )
+
+        return sm19_plugin_call(
+            plugin_name,
+            operation_name,
+            parameters=kwargs.get("parameters"),
+        )
+
     if mode == "sm_engine_catalog":
         return sm19_engine_catalog(kwargs.get("engine_dir"))
     if mode == "sm_engine_status":
