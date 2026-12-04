@@ -19,7 +19,7 @@ from typing import Any, Optional
 import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -451,7 +451,42 @@ def _media_file_response(path: Path) -> Optional[dict[str, str]]:
         return {"media_url": f"/api/generated/{full.name}", "filename": full.name}
     except OSError:
         return None
+STOCKFISH_ASSETS = {
+    "stockfish-19-lite-single.js":
+        "https://cdn.jsdelivr.net/npm/stockfish@19.0.1/bin/stockfish-19-lite-single.js",
+    "stockfish-19-lite-single.wasm":
+        "https://cdn.jsdelivr.net/npm/stockfish@19.0.1/bin/stockfish-19-lite-single.wasm",
+}
 
+@app.get("/api/stockfish/{asset_name}")
+def stockfish_asset(asset_name: str):
+    url = STOCKFISH_ASSETS.get(asset_name)
+    if not url:
+        raise HTTPException(status_code=404, detail="Stockfish asset not found")
+
+    try:
+        result = requests.get(url, timeout=30)
+        result.raise_for_status()
+
+        if len(result.content) > 4 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Asset too large")
+
+        content_type = (
+            "application/wasm"
+            if asset_name.endswith(".wasm")
+            else "application/javascript"
+        )
+
+        return Response(
+            content=result.content,
+            media_type=content_type,
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+    except requests.RequestException:
+        raise HTTPException(status_code=502, detail="Could not load Stockfish")
 
 @app.get("/")
 def home():
