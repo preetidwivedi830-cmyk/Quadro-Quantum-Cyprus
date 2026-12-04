@@ -628,7 +628,18 @@ def sm19_status():
         "gpu": sm19.sm19_gpu_status(),
         "self_test": sm19.sm19_self_test(),
     }
+@app.get("/api/sm19/plugins")
+def sm19_plugin_status_api():
+    """List installed SM19 plugin groups and operations."""
+    sm19 = _load_sm19()
 
+    try:
+        return _json_safe(sm19.sm19_plugin_status())
+    except Exception as exc:
+        raise HTTPException(
+            503,
+            f"SM19 plugin registry unavailable: {type(exc).__name__}: {exc}",
+        )
 @app.post("/api/sm19/compute")
 def sm19_compute(body: SM19ComputeRequest):
     sm19 = _load_sm19()
