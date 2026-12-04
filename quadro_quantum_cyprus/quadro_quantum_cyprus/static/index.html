@@ -427,6 +427,7 @@ label{display:block}
     <button class="active" data-page="overview">Overview</button>
     <button data-page="chat">AI Workspace</button>
     <button data-page="gallery">Media Lab</button>
+    <button data-page="stockfish">Stockfish</button>
     <button data-page="sm19">SM19 Lab</button>
     <button data-page="pricing">Pricing</button>
   </nav>
@@ -513,7 +514,28 @@ label{display:block}
       </form>
     </div>
   </section>
+<section class="section" id="stockfish">
+  <div class="eyebrow">CHESS ENGINE / STOCKFISH 19</div>
+  <h1 style="font-size:44px">Stockfish Mode</h1>
+  <p class="lead">Play chess against Stockfish 19 Lite.</p>
 
+  <div class="panel">
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+      <button id="sf-new" class="primary">New Game</button>
+      <button id="sf-undo">Undo</button>
+      <select id="sf-side">
+        <option value="w">Play White</option>
+        <option value="b">Play Black</option>
+      </select>
+    </div>
+
+    <div id="sf-status" class="muted">Loading chess mode…</div>
+    <div id="sf-board"
+      style="display:grid;grid-template-columns:repeat(8,minmax(0,1fr));max-width:480px;margin:16px auto;gap:2px">
+    </div>
+    <div id="sf-best" class="muted">Best move: waiting for analysis</div>
+  </div>
+</section>
   <section class="section" id="gallery">
     <div class="eyebrow">GENERATIVE MEDIA / LAB</div>
     <h1 style="font-size:44px">Media Lab</h1>
@@ -1065,5 +1087,6 @@ function typeChatMessage(element, message) {
     typeNext();
 }
 </script>
+<script type="module" src="/static/stockfish-mode.js"></script>
 </body>
 </html>
