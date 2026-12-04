@@ -8478,6 +8478,512 @@ def sm19_plugin_call(plugin, operation, parameters=None):
         operation,
         parameters or {},
     )
+
+# ================================================================
+# SM19 ADVANCED N-BODY ENGINE
+# Direct gravity | Adaptive velocity-Verlet | Energy conservation
+# 4096x4096 scientific renderer | SI units
+# ================================================================
+
+def sm19_nbody_energy_ledger(
+    positions_m,
+    velocities_m_s,
+    masses_kg,
+    softening_m=0.0,
+    additional_energy_J=None,
+):
+    """
+    Energy ledger in joules.
+
+    Mechanical energy is calculated from the N-body state.
+    Other energy forms are accepted as measured/modelled inputs.
+    They are NOT fabricated or inferred from point-mass gravity.
+    """
+    p = np.asarray(positions_m, dtype=np.float64)
+    v = np.asarray(velocities_m_s, dtype=np.float64)
+    m = np.asarray(masses_kg, dtype=np.float64)
+
+    kinetic = 0.5 * np.sum(m[:, None] * v * v)
+    gravitational = 0.0
+    eps2 = float(softening_m) ** 2
+
+    for i in range(len(m)):
+        delta = p[i + 1:] - p[i]
+        if len(delta):
+            r2 = np.sum(delta * delta, axis=1) + eps2
+            valid = r2 > 0
+            gravitational -= G_NEWTON * m[i] * np.sum(
+                m[i + 1:][valid] / np.sqrt(r2[valid])
+            )
+
+    supplied = dict(additional_energy_J or {})
+
+    forms = {
+        "translational_kinetic_J": float(kinetic),
+        "newtonian_gravitational_J": float(gravitational),
+        "rotational_kinetic_J": float(supplied.get("rotational", 0.0)),
+        "thermal_internal_J": float(supplied.get("thermal", 0.0)),
+        "chemical_J": float(supplied.get("chemical", 0.0)),
+        "nuclear_binding_J": float(supplied.get("nuclear", 0.0)),
+        "electromagnetic_field_J": float(supplied.get("electromagnetic", 0.0)),
+        "radiation_J": float(supplied.get("radiation", 0.0)),
+        "elastic_J": float(supplied.get("elastic", 0.0)),
+        "fluid_internal_J": float(supplied.get("fluid_internal", 0.0)),
+        "enthalpy_J": float(supplied.get("enthalpy", 0.0)),
+        "rest_mass_energy_J": float(np.sum(m) * C_LIGHT**2),
+    }
+
+    forms["mechanical_total_J"] = (
+        forms["translational_kinetic_J"]
+        + forms["newtonian_gravitational_J"]
+    )
+
+    forms["tracked_total_J"] = sum(
+        value for key, value in forms.items()
+        if key.endswith("_J") and key != "tracked_total_J"
+    )
+
+    return forms
+
+
+def sm19_nbody_acceleration_direct(
+    positions_m, masses_kg, softening_m=0.0, chunk_size=128
+):
+    """Direct O(N^2) Newtonian acceleration with bounded temporary memory."""
+    p = np.asarray(positions_m, dtype=np.float64)
+    m = np.asarray(masses_kg, dtype=np.float64)
+
+    n = len(m)
+    if p.shape != (n, 3) or n < 2:
+        raise ValueError("Need at least two bodies with positions shaped (N,3).")
+    if not np.all(np.isfinite(p)) or not np.all(np.isfinite(m)):
+        raise ValueError("Positions and masses must be finite.")
+    if np.any(m <= 0):
+        raise ValueError("All masses must be positive.")
+    if softening_m < 0:
+        raise ValueError("Softening must be non-negative.")
+
+    result = np.zeros_like(p)
+    eps2 = float(softening_m) ** 2
+
+    for start in range(0, n, int(chunk_size)):
+        end = min(n, start + int(chunk_size))
+        delta = p[None, :, :] - p[start:end, None, :]
+        r2 = np.sum(delta * delta, axis=2) + eps2
+
+        # Exclude each body's self-interaction.
+        rows = np.arange(start, end)
+        r2[np.arange(end - start), rows] = np.inf
+
+        inv_r3 = np.zeros_like(r2)
+        valid = np.isfinite(r2) & (r2 > 0)
+        inv_r3[valid] = r2[valid] ** -1.5
+
+        result[start:end] = (
+            G_NEWTON
+            * np.sum(
+                delta * (m[None, :] * inv_r3)[:, :, None],
+                axis=1,
+            )
+        )
+
+    return result
+
+
+def sm19_nbody_adaptive_simulation(
+    positions_m,
+    velocities_m_s,
+    masses_kg,
+    duration_s,
+    dt_max_s,
+    softening_m=0.0,
+    eta=0.025,
+    max_steps=200000,
+    history_stride=1,
+    additional_energy_J=None,
+):
+    """
+    Adaptive-step velocity-Verlet N-body simulation.
+
+    Inputs use SI units.
+    Direct gravity is used; no Barnes-Hut approximation.
+    """
+    p = np.asarray(positions_m, dtype=np.float64).copy()
+    v = np.asarray(velocities_m_s, dtype=np.float64).copy()
+    m = np.asarray(masses_kg, dtype=np.float64).copy()
+
+    if p.ndim != 2 or p.shape[1] != 3:
+        raise ValueError("positions_m must have shape (N,3).")
+    if v.shape != p.shape or m.shape != (len(p),):
+        raise ValueError("Velocity and mass dimensions do not match.")
+    if len(p) < 2 or np.any(m <= 0):
+        raise ValueError("At least two bodies with positive masses are required.")
+    if duration_s <= 0 or dt_max_s <= 0 or not 0 < eta <= 0.1:
+        raise ValueError("Invalid duration, timestep, or eta.")
+    if not np.all(np.isfinite(p)) or not np.all(np.isfinite(v)):
+        raise ValueError("Initial state contains non-finite values.")
+
+    initial_ledger = sm19_nbody_energy_ledger(
+        p, v, m, softening_m, additional_energy_J
+    )
+    initial_energy = initial_ledger["mechanical_total_J"]
+
+    history = [p.copy()]
+    times = [0.0]
+    t = 0.0
+    step_count = 0
+    min_dt = float("inf")
+    max_acceleration = 0.0
+
+    acceleration = sm19_nbody_acceleration_direct(
+        p, m, softening_m
+    )
+
+    while t < duration_s and step_count < max_steps:
+        a_norm = np.linalg.norm(acceleration, axis=1)
+        max_acceleration = max(
+            max_acceleration, float(np.max(a_norm))
+        )
+
+        # Find the nearest distinct-body separation.
+        nearest = float("inf")
+        max_relative_speed = 0.0
+
+        for i in range(len(m)):
+            delta = p[i + 1:] - p[i]
+            if len(delta):
+                distances = np.linalg.norm(delta, axis=1)
+                nearest = min(nearest, float(np.min(distances)))
+
+                relative = v[i + 1:] - v[i]
+                if len(relative):
+                    max_relative_speed = max(
+                        max_relative_speed,
+                        float(np.max(np.linalg.norm(relative, axis=1))),
+                    )
+
+        acceleration_scale = max(
+            float(np.max(a_norm)), 1e-300
+        )
+
+        dynamical_dt = eta * np.sqrt(
+            max(nearest, 1e-100) / acceleration_scale
+        )
+
+        crossing_dt = (
+            eta * nearest / max_relative_speed
+            if max_relative_speed > 0 else dt_max_s
+        )
+
+        dt = min(
+            dt_max_s,
+            dynamical_dt,
+            crossing_dt,
+            duration_s - t,
+        )
+
+        # Avoid a zero-length step caused by floating-point rounding.
+        dt = max(dt, np.finfo(np.float64).eps * max(abs(t), 1.0))
+        min_dt = min(min_dt, dt)
+
+        # Velocity-Verlet position update.
+        p_new = p + v * dt + 0.5 * acceleration * dt * dt
+
+        a_new = sm19_nbody_acceleration_direct(
+            p_new, m, softening_m
+        )
+
+        # Velocity update using both endpoint accelerations.
+        v_new = v + 0.5 * (acceleration + a_new) * dt
+
+        p, v, acceleration = p_new, v_new, a_new
+        t += dt
+        step_count += 1
+
+        if step_count % max(1, int(history_stride)) == 0:
+            history.append(p.copy())
+            times.append(t)
+
+    if not np.array_equal(history[-1], p):
+        history.append(p.copy())
+        times.append(t)
+
+    final_ledger = sm19_nbody_energy_ledger(
+        p, v, m, softening_m, additional_energy_J
+    )
+    final_energy = final_ledger["mechanical_total_J"]
+
+    energy_delta = final_energy - initial_energy
+    relative_energy_error = (
+        abs(energy_delta) / abs(initial_energy)
+        if initial_energy != 0 else None
+    )
+
+    total_mass = np.sum(m)
+    initial_momentum = np.sum(m[:, None] * np.asarray(velocities_m_s), axis=0)
+    final_momentum = np.sum(m[:, None] * v, axis=0)
+
+    center_of_mass_initial = np.sum(
+        m[:, None] * np.asarray(positions_m), axis=0
+    ) / total_mass
+    center_of_mass_final = np.sum(m[:, None] * p, axis=0) / total_mass
+
+    return {
+        "status": "success" if t >= duration_s else "max_steps_reached",
+        "positions_m": p,
+        "velocities_m_s": v,
+        "masses_kg": m,
+        "trajectory_m": np.asarray(history),
+        "time_history_s": np.asarray(times),
+        "duration_completed_s": float(t),
+        "steps": int(step_count),
+        "minimum_timestep_s": float(min_dt),
+        "maximum_acceleration_m_s2": float(max_acceleration),
+        "initial_energy_ledger": initial_ledger,
+        "final_energy_ledger": final_ledger,
+        "energy_change_J": float(energy_delta),
+        "relative_mechanical_energy_error": relative_energy_error,
+        "momentum_initial_kg_m_s": initial_momentum,
+        "momentum_final_kg_m_s": final_momentum,
+        "momentum_error_kg_m_s": float(
+            np.linalg.norm(final_momentum - initial_momentum)
+        ),
+        "center_of_mass_drift_m": float(
+            np.linalg.norm(center_of_mass_final - center_of_mass_initial)
+        ),
+        "solver": "adaptive velocity-Verlet, direct pairwise Newtonian gravity",
+        "equations": [
+            "F_ij = G*m_i*m_j*(r_j-r_i)/|r_j-r_i|^3",
+            "a_i = sum_(j!=i) F_ij/m_i",
+            "K = sum_i 0.5*m_i*|v_i|^2",
+            "U = -G*sum_(i<j) m_i*m_j/|r_i-r_j|",
+            "p_total = sum_i m_i*v_i",
+            "r_COM = sum_i m_i*r_i / sum_i m_i",
+            "r_(n+1) = r_n + v_n*dt + 0.5*a_n*dt^2",
+            "v_(n+1) = v_n + 0.5*(a_n+a_(n+1))*dt",
+            "E_mechanical = K + U",
+            "relative_error = |E_final-E_initial|/|E_initial|",
+            "E_rest = m*c^2",
+            "E_total = K + U + E_internal + E_radiation + E_EM + ...",
+        ],
+        "energy_conservation_note": (
+            "For an isolated Newtonian point-mass system, K+U is conserved. "
+            "Other energy channels require additional physical models and "
+            "must not be assumed constant when energy is exchanged."
+        ),
+    }
+
+
+def sm19_render_nbody_4096(
+    simulation,
+    output_path="SM19_NBody_4096.png",
+    width=4096,
+    height=4096,
+    trail_limit=1200,
+    star_count=9000,
+    temperature_K=None,
+):
+    """
+    Render the evolved 3D N-body trajectories into one high-resolution image.
+    Orthographic scientific projection; output is 4096x4096 by default.
+    """
+    from PIL import Image, ImageDraw
+    import hashlib
+
+    if width != 4096 or height != 4096:
+        raise ValueError("This renderer is configured for exactly 4096x4096.")
+
+    trajectory = np.asarray(simulation["trajectory_m"], dtype=np.float64)
+    masses = np.asarray(simulation["masses_kg"], dtype=np.float64)
+    final_positions = trajectory[-1]
+
+    if len(final_positions) < 2:
+        raise ValueError("At least two bodies are required.")
+
+    # Camera: deterministic isometric-like projection.
+    camera = np.array([
+        [0.81649658, -0.40824829, 0.40824829],
+        [0.0,         0.70710678, 0.70710678],
+    ])
+    projected = trajectory @ camera.T
+
+    all_xy = projected.reshape(-1, 2)
+    low = np.min(all_xy, axis=0)
+    high = np.max(all_xy, axis=0)
+    center = 0.5 * (low + high)
+    span = max(float(np.max(high - low)), 1e-100)
+
+    margin = 220
+    scale = (min(width, height) - 2 * margin) / span
+
+    def screen(xy):
+        x = (xy[0] - center[0]) * scale + width / 2
+        y = height / 2 - (xy[1] - center[1]) * scale
+        return int(x), int(y)
+
+    image = Image.new("RGB", (width, height), (2, 4, 12))
+    draw = ImageDraw.Draw(image, "RGBA")
+
+    # Deterministic star background.
+    seed = hashlib.sha256(
+        str(len(masses)).encode("utf-8")
+    ).digest()
+    rng = np.random.default_rng(int.from_bytes(seed[:8], "little"))
+
+    for _ in range(int(star_count)):
+        x = int(rng.integers(0, width))
+        y = int(rng.integers(0, height))
+        brightness = int(rng.integers(35, 145))
+        radius = 1 if brightness < 110 else 2
+        draw.ellipse(
+            (x-radius, y-radius, x+radius, y+radius),
+            fill=(brightness, brightness, min(255, brightness+25), 210),
+        )
+
+    # Draw trajectories from older to newer positions.
+    history = projected[-max(2, int(trail_limit)):]
+    for body_index in range(len(masses)):
+        points = [
+            screen(frame[body_index])
+            for frame in history
+        ]
+        if len(points) >= 2:
+            draw.line(points, fill=(65, 155, 235, 115), width=2)
+
+    # Physical temperature input affects star color only when supplied.
+    temps = (
+        np.asarray(temperature_K, dtype=np.float64)
+        if temperature_K is not None else None
+    )
+    if temps is not None and temps.shape != (len(masses),):
+        raise ValueError("temperature_K must contain one value per body.")
+
+    mass_scale = np.sqrt(masses / np.max(masses))
+    for i, pos in enumerate(final_positions):
+        x, y = screen(projected[-1, i])
+        radius = int(np.clip(3 + 13 * mass_scale[i], 3, 24))
+
+        if temps is None:
+            color = (225, 235, 255)
+        else:
+            temp = max(float(temps[i]), 1.0)
+            # Approximate blackbody color-temperature visualization.
+            t = np.clip(temp / 12000.0, 0.05, 2.0)
+            color = (
+                int(255 * min(1.0, 1.2*t)),
+                int(220 * min(1.0, t)),
+                int(255 * min(1.0, 0.35 + 0.65*t)),
+            )
+
+        # Glow layers.
+        draw.ellipse(
+            (x-radius*3, y-radius*3, x+radius*3, y+radius*3),
+            fill=(*color, 18),
+        )
+        draw.ellipse(
+            (x-radius*2, y-radius*2, x+radius*2, y+radius*2),
+            fill=(*color, 38),
+        )
+        draw.ellipse(
+            (x-radius, y-radius, x+radius, y+radius),
+            fill=(*color, 255),
+        )
+
+    draw.text(
+        (70, 65),
+        "SM19 | DIRECT N-BODY GRAVITY | 4096 x 4096",
+        fill=(190, 220, 255, 255),
+    )
+    draw.text(
+        (70, 105),
+        f"Elapsed simulation time: {simulation['duration_completed_s']:.6e} s",
+        fill=(160, 190, 225, 255),
+    )
+    draw.text(
+        (70, 145),
+        f"Bodies: {len(masses)} | Steps: {simulation['steps']}",
+        fill=(160, 190, 225, 255),
+    )
+
+    path = Path(output_path).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path, format="PNG", optimize=True)
+
+    return {
+        "status": "success",
+        "path": str(path.resolve()),
+        "width": width,
+        "height": height,
+        "format": "PNG",
+        "bodies": int(len(masses)),
+        "trajectory_frames_rendered": int(len(history)),
+    }
+
+
+def sm19_nbody_full_run(
+    positions_m,
+    velocities_m_s,
+    masses_kg,
+    duration_s,
+    dt_max_s,
+    output_path="SM19_NBody_4096.png",
+    softening_m=0.0,
+    additional_energy_J=None,
+):
+    """Run the simulation, render one 4096 image, and save its JSON report."""
+    result = sm19_nbody_adaptive_simulation(
+        positions_m=positions_m,
+        velocities_m_s=velocities_m_s,
+        masses_kg=masses_kg,
+        duration_s=duration_s,
+        dt_max_s=dt_max_s,
+        softening_m=softening_m,
+        additional_energy_J=additional_energy_J,
+    )
+
+    render = sm19_render_nbody_4096(
+        result,
+        output_path=output_path,
+    )
+
+    report = {
+        "simulation": {
+            key: value for key, value in result.items()
+            if not isinstance(value, np.ndarray)
+        },
+        "render": render,
+        "units": {
+            "position": "m",
+            "velocity": "m/s",
+            "mass": "kg",
+            "time": "s",
+            "energy": "J",
+            "momentum": "kg*m/s",
+            "acceleration": "m/s^2",
+        },
+        "accuracy_warning": (
+            "Numerical error is measured, not assumed to be zero. "
+            "This is Newtonian point-mass gravity. It does not solve "
+            "general relativity, hydrodynamics, radiation transport, "
+            "magnetohydrodynamics, or nuclear reactions."
+        ),
+    }
+
+    report_path = Path(output_path).with_suffix(".report.json")
+    report_path.write_text(
+        json.dumps(report, indent=2, default=str),
+        encoding="utf-8",
+    )
+
+    return {
+        "status": result["status"],
+        "image": render,
+        "report_path": str(report_path.resolve()),
+        "energy_error": result["relative_mechanical_energy_error"],
+        "momentum_error": result["momentum_error_kg_m_s"],
+        "steps": result["steps"],
+    }
+
 if __name__ == "__main__":
     print("SM19 Scientific Astrophysics Renderer — standalone test")
     print(json.dumps(sm19_self_test(),indent=2,default=str))
