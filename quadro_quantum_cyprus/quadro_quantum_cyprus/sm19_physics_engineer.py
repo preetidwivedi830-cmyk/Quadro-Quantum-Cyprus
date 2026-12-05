@@ -306,6 +306,54 @@ def _openrouter_call(messages: list[dict[str, str]], *, code: bool = False,
             if isinstance(part, dict)
         )
 
+    # Some reasoning providers still consume most of max_tokens even when
+    # reasoning is disabled in the request. Retry truncated planner reports
+    # once with a plain instruction model and no reasoning parameter.
+    if not code and finish_reason == "length":
+        fallback_model = os.getenv(
+            "OPENROUTER_PHYSICS_FALLBACK_MODEL",
+            "meta-llama/llama-3.3-70b-instruct",
+        ).strip()
+        if fallback_model and fallback_model != str(data.get("model") or model):
+            fallback_payload = dict(payload)
+            fallback_payload["model"] = fallback_model
+            fallback_payload.pop("reasoning", None)
+            fallback_response = requests.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers=headers,
+                json=fallback_payload,
+                timeout=(15, 120),
+            )
+            if not fallback_response.ok:
+                detail = fallback_response.text[:1200]
+                raise RuntimeError(
+                    f"Physics planner exhausted the primary model budget; "
+                    f"fallback {fallback_model} returned HTTP "
+                    f"{fallback_response.status_code}: {detail}"
+                )
+            data = fallback_response.json()
+            if isinstance(data.get("error"), dict):
+                error = data["error"]
+                raise RuntimeError(
+                    f"OpenRouter fallback error {error.get('code')}: "
+                    f"{error.get('message', 'Unknown provider error')}"
+                )
+            choices = data.get("choices") or []
+            if not choices:
+                raise RuntimeError(
+                    f"OpenRouter fallback model {fallback_model} returned no choices."
+                )
+            choice = choices[0] or {}
+            message = choice.get("message") or {}
+            content = message.get("content")
+            finish_reason = choice.get("finish_reason")
+            if isinstance(content, list):
+                content = "\n".join(
+                    str(part.get("text", ""))
+                    for part in content
+                    if isinstance(part, dict)
+                )
+
     if not isinstance(content, str) or not content.strip():
         usage = data.get("usage") or {}
         completion_details = usage.get("completion_tokens_details") or {}
@@ -362,8 +410,19 @@ def analyze_physics_request(sm19: Any, goal: str, parameters: dict[str, Any] | N
         raise ValueError("Describe the physical system in at least 8 characters")
     params = parameters if isinstance(parameters, dict) else {}
     manifest = _module_manifest(sm19)
-    system = """- Keep the report concise: at most 99 selected equations, 99 implementation tasks, 8 validation tests, and 99 items per physics-status list. Prioritize relevant physics; do not add filler.
-"""
+    system = """You are Anjay SM19 Physics Engineer. Audit the user's requested physical fidelity against the exact installed SM19 manifest supplied in the user message.
+Return ONLY one valid JSON object. Do not use Markdown or add text before or after the JSON.
+Include exactly these required keys:
+- fidelity_assessment: concise string comparing the requested fidelity with what SM19 currently supports.
+- implemented_physics: array of concise strings; report only capabilities explicitly supported by the manifest.
+- partial_physics: array of concise strings describing real capabilities with stated limits.
+- missing_physics: array of concise strings describing important missing capabilities for this goal.
+- selected_equations: array of objects with keys id, name, equation, variables, units, execution_status, and reason. Prefer IDs present in equation_ids. For any equation not present in the catalog, mark execution_status as needs_verification_before_execution.
+- solver_architecture: concise string describing a suitable numerical architecture and its limits.
+- implementation_work: array of specific additive tasks; preserve existing SM19 modules and outputs.
+- validation_tests: array of measurable tests, including numerical convergence or conservation checks where relevant.
+- priority_order: array of short ordered priorities.
+Keep every array to at most 6 items and keep the complete JSON report compact (preferably under 1,200 visible tokens). Be scientifically conservative: do not claim a calculation, solver, or physical effect is implemented unless the manifest supports it. Distinguish Newtonian from relativistic physics, approximate rendering from radiative transfer, and proposed equations from vetted executable calculators. Do not invent measurements or pretend that proposed code has already been installed."""
     user = {
         "user_goal": goal,
         "user_parameters": params,
@@ -382,7 +441,7 @@ def analyze_physics_request(sm19: Any, goal: str, parameters: dict[str, Any] | N
     for key in ("implemented_physics", "partial_physics", "missing_physics", "selected_equations", "implementation_work", "validation_tests", "priority_order"):
         if not isinstance(plan[key], list):
             raise RuntimeError(f"OpenRouter field {key} must be a list")
-        plan[key] = plan[key][:60]
+        plan[key] = plan[key][:8]
     known_equations = set(manifest["equation_ids"])
     for item in plan["selected_equations"]:
         if not isinstance(item, dict):
