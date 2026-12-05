@@ -556,6 +556,64 @@ label{display:block}
   </section>
 
   <section class="section" id="sm19">
+  <div class="panel" id="nbody-panel">
+  <div class="panelhead">
+    <h2>SM19 · Direct N-body Simulation</h2>
+    <span class="muted">4096 × 4096 RENDER</span>
+  </div>
+
+  <p class="muted">
+    Evolve gravitationally interacting bodies using adaptive velocity-Verlet integration.
+    Inputs use SI units.
+  </p>
+
+  <label class="muted" for="nbody-masses">Body masses (kg), JSON array</label>
+  <textarea id="nbody-masses" rows="2" spellcheck="false">[1e30, 1e30]</textarea>
+
+  <label class="muted" for="nbody-positions">Initial positions (m), JSON array</label>
+  <textarea id="nbody-positions" rows="3" spellcheck="false">[[-5e10,0,0],[5e10,0,0]]</textarea>
+
+  <label class="muted" for="nbody-velocities">Initial velocities (m/s), JSON array</label>
+  <textarea id="nbody-velocities" rows="3" spellcheck="false">[[0,-18268,0],[0,18268,0]]</textarea>
+
+  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px">
+    <div>
+      <label class="muted" for="nbody-duration">Duration (seconds)</label>
+      <input id="nbody-duration" type="number" value="10000000" min="1" step="any">
+    </div>
+    <div>
+      <label class="muted" for="nbody-dt">Maximum timestep (seconds)</label>
+      <input id="nbody-dt" type="number" value="50000" min="1" step="any">
+    </div>
+    <div>
+      <label class="muted" for="nbody-softening">Softening (metres)</label>
+      <input id="nbody-softening" type="number" value="0" min="0" step="any">
+    </div>
+    <div>
+      <label class="muted" for="nbody-steps">Maximum steps</label>
+      <input id="nbody-steps" type="number" value="1000" min="10" max="4000">
+    </div>
+    <div>
+      <label class="muted" for="nbody-stride">History stride</label>
+      <input id="nbody-stride" type="number" value="10" min="1" max="1000">
+    </div>
+  </div>
+
+  <button class="primary" id="nbody-run" style="margin-top:15px;width:100%">
+    Run N-body Simulation
+  </button>
+
+  <div id="nbody-status" class="muted" style="margin-top:14px">
+    Ready · Waiting for simulation
+  </div>
+
+  <div id="nbody-image" class="mediaresult"></div>
+
+  <div id="nbody-links" style="display:flex;gap:15px;flex-wrap:wrap;margin-top:12px"></div>
+
+  <h3>Numerical physics report</h3>
+  <pre id="nbody-report" style="white-space:pre-wrap;overflow:auto;max-height:420px;color:#ddd;padding:12px">No simulation completed yet.</pre>
+</div>
     <div class="eyebrow">ANJAY SCIENCE MODULE / 19</div>
     <h1 style="font-size:44px">SM19 Lab</h1>
     <p class="lead">Run your existing SM19 scientific renderer on the server's CPU. Hosted jobs use conservative preview settings; full GPU workloads remain on your PC.</p>
@@ -823,7 +881,111 @@ $('#chatform').addEventListener('submit',async e=>{
     btn.disabled=false;
   }
 });
+// SM19 N-BODY SIMULATION CONTROLLER
+$('#nbody-run').addEventListener('click', async () => {
+  const btn = $('#nbody-run');
+  const status = $('#nbody-status');
+  const imageBox = $('#nbody-image');
+  const links = $('#nbody-links');
+  const report = $('#nbody-report');
 
+  btn.disabled = true;
+  status.textContent = 'Calculating gravitational interactions...';
+  imageBox.replaceChildren();
+  links.replaceChildren();
+  report.textContent = 'Simulation running...';
+
+  try {
+    const body = {
+      masses_kg: JSON.parse($('#nbody-masses').value),
+      positions_m: JSON.parse($('#nbody-positions').value),
+      velocities_m_s: JSON.parse($('#nbody-velocities').value),
+      duration_s: Number($('#nbody-duration').value),
+      dt_max_s: Number($('#nbody-dt').value),
+      softening_m: Number($('#nbody-softening').value),
+      max_steps: Number($('#nbody-steps').value),
+      history_stride: Number($('#nbody-stride').value)
+    };
+
+    if (
+      !Number.isFinite(body.duration_s) ||
+      !Number.isFinite(body.dt_max_s) ||
+      !Number.isFinite(body.softening_m) ||
+      !Number.isInteger(body.max_steps) ||
+      !Number.isInteger(body.history_stride)
+    ) {
+      throw new Error('Enter valid numerical simulation settings.');
+    }
+
+    status.textContent = 'Sending simulation to Anjay SM19...';
+
+    const response = await fetch('/api/sm19/nbody', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        typeof data.detail === 'string'
+          ? data.detail
+          : JSON.stringify(data.detail || data)
+      );
+    }
+
+    if (!data.image_url || !data.report_url) {
+      throw new Error('The server did not return the image and report URLs.');
+    }
+
+    const image = document.createElement('img');
+    image.src = data.image_url;
+    image.alt = '4096 by 4096 SM19 N-body simulation render';
+    image.style.width = '100%';
+    image.style.height = 'auto';
+    image.style.maxHeight = 'none';
+    image.style.objectFit = 'contain';
+
+    imageBox.appendChild(image);
+
+    const imageLink = document.createElement('a');
+    imageLink.href = data.image_url;
+    imageLink.target = '_blank';
+    imageLink.rel = 'noopener noreferrer';
+    imageLink.textContent = 'Open full-resolution image';
+
+    const reportLink = document.createElement('a');
+    reportLink.href = data.report_url;
+    reportLink.target = '_blank';
+    reportLink.rel = 'noopener noreferrer';
+    reportLink.textContent = 'Open complete JSON report';
+
+    [imageLink, reportLink].forEach(link => {
+      link.style.color = '#55f2ff';
+      link.style.textDecoration = 'underline';
+      links.appendChild(link);
+    });
+
+    report.textContent = JSON.stringify({
+      status: data.status,
+      metrics: data.metrics,
+      render: data.render
+    }, null, 2);
+
+    status.textContent =
+      'Simulation completed · ' +
+      data.metrics.steps +
+      ' integration steps · ' +
+      data.render.width + ' × ' + data.render.height;
+
+  } catch (error) {
+    status.textContent = 'N-body error: ' + error.message;
+    report.textContent = error.stack || error.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
 $('#sm19run').addEventListener('click',async()=>{
   const btn=$('#sm19run');
   const mode=$('#sm19mode').value;
