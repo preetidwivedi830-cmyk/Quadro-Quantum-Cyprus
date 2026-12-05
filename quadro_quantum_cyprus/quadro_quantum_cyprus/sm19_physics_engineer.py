@@ -100,7 +100,7 @@ def _module_manifest(sm19: Any) -> dict[str, Any]:
                 "evidence_functions": [name for name in relevant_functions if "nbody" in name.lower()][:12],
             },
         ],
-        "equation_catalog": equation_catalog,
+        "equation_catalog": dict(list(equation_catalog.items())[:80]) if isinstance(equation_catalog, dict) else {},
         "equation_ids": catalog_keys,
         "relevant_functions": relevant_functions[:100],
         "known_limitations_to_check": [
@@ -244,7 +244,7 @@ def _openrouter_call(messages: list[dict[str, str]], *, code: bool = False,
         raise RuntimeError("OpenRouter is not configured. Add OPENROUTER_API_KEY to Render Environment.")
     model_env = "OPENROUTER_CODE_MODEL" if code else "OPENROUTER_PHYSICS_MODEL"
     model = os.getenv(model_env, "openrouter/auto-code" if code else "openrouter/auto").strip()
-    tier = os.getenv("SM19_OPENROUTER_COST_TIER", "high").strip().lower()
+    tier = "low"
     if tier not in {"low", "medium", "high", "xhigh", "max"}:
         tier = "high"
     payload: dict[str, Any] = {
@@ -394,7 +394,7 @@ Rules:
     }
     raw, model = _openrouter_call(
         [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(user, ensure_ascii=False, default=str)}],
-        json_mode=True, max_tokens=1800,
+        json_mode=True, max_tokens=1200,
     )
     plan = _parse_json_object(raw)
     required = ["fidelity_assessment", "implemented_physics", "partial_physics", "missing_physics", "selected_equations", "solver_architecture", "implementation_work", "validation_tests", "priority_order"]
