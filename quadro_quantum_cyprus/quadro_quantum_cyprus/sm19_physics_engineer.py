@@ -254,11 +254,11 @@ def _openrouter_call(messages: list[dict[str, str]], *, code: bool = False,
         "max_tokens": max_tokens,
     }
     if not code:
-        effort = os.getenv(
-            "OPENROUTER_PHYSICS_REASONING_EFFORT",
-            "minimal"
-        ).strip().lower()
-
+        payload["reasoning"] = {
+            "effort": "none",
+            "enabled": False,
+            "exclude": True
+        }
         if effort not in {"minimal", "low", "medium"}:
             effort = "minimal"
 
@@ -370,21 +370,7 @@ def analyze_physics_request(sm19: Any, goal: str, parameters: dict[str, Any] | N
         raise ValueError("Describe the physical system in at least 8 characters")
     params = parameters if isinstance(parameters, dict) else {}
     manifest = _module_manifest(sm19)
-    system = """You are ANJAY's SM19 autonomous physics architect. Perform a rigorous model-gap audit, not an art prompt.
-Your job is to detect what physical models are required for the user's target to be physically meaningful, compare them against the supplied installed-code manifest, choose the relevant equations and numerical methods, and specify concrete additive implementation work.
-Rules:
-- The manifest is the authority for what is already implemented. Never claim a present model is missing.
-- Distinguish implemented, partially implemented, and missing physics.
-- A visually convincing effect is not a physical solver. State which equations actually evolve matter, fields, photons, and energy.
-- Select only physics needed for this target, but do not omit required coupled physics merely to make the plan shorter.
-- Every equation must include its exact mathematical form, variable definitions, SI units, assumptions, and validity domain.
-- Do not claim GRMHD, full GR radiation transport, or observational accuracy unless the described equations and solver actually implement them.
-- Separate equations already executable in the installed code from proposed equations that require new implementation.
-- Never invent measurements or silently assign physical inputs. Mark missing inputs.
-- Return ONLY one valid JSON object with keys: target, fidelity_assessment, implemented_physics, partial_physics, missing_physics, selected_equations, solver_architecture, inputs_required, calculations_possible_now, implementation_work, validation_tests, limits_and_assumptions, priority_order, confidence.
-- `selected_equations` items must have `id`, `equation`, `variables_units`, `validity_domain`, `purpose`, `execution_status` (implemented_or_calculable_now / needs_implementation / needs_input).
-- `implementation_work` items must have `id`, `module_or_file`, `change`, `equations`, `solver`, `tests`, `depends_on`, `non_destructive_strategy`.
-- Keep lists substantive; include as much relevant physics as the target warrants, not filler or arbitrary equation counts.
+    system = """- Keep the report concise: at most 99 selected equations, 99 implementation tasks, 8 validation tests, and 99 items per physics-status list. Prioritize relevant physics; do not add filler.
 """
     user = {
         "user_goal": goal,
@@ -394,7 +380,7 @@ Rules:
     }
     raw, model = _openrouter_call(
         [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(user, ensure_ascii=False, default=str)}],
-        json_mode=True, max_tokens=1200,
+        json_mode=True, max_tokens=1800,
     )
     plan = _parse_json_object(raw)
     required = ["fidelity_assessment", "implemented_physics", "partial_physics", "missing_physics", "selected_equations", "solver_architecture", "implementation_work", "validation_tests", "priority_order"]
