@@ -74,6 +74,7 @@ SM19_LOCK = threading.RLock()
 RATE_LOCK = threading.RLock()
 RATE_STATE: dict[str, tuple[float, int]] = {}
 RATE_LIMITS = {
+    "/api/sm19/physics-engineer": (3, 300),
     "/api/chat": (40, 60),
     "/api/code": (8, 3600),
     "/api/media": (8, 3600),
@@ -126,6 +127,10 @@ class SM19NBodyRequest(BaseModel):
     softening_m: float = Field(default=0.0, ge=0.0, le=1.0e70)
     max_steps: int = Field(default=4000, ge=10, le=4000)
     history_stride: int = Field(default=10, ge=1, le=1000)
+class SM19PhysicsEngineerRequest(BaseModel):
+    goal: str = Field(min_length=8, max_length=6000)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    generate_code: bool = False
 class SMExecuteRequest(BaseModel):
     module: str = Field(pattern=r"^sm(?:[1-9]|1[0-9]|20)$")
     operation: str = Field(min_length=1, max_length=80)
@@ -658,6 +663,41 @@ def sm19_compute(body: SM19ComputeRequest):
         spectrum_points=body.spectrum_points,
     )
     return _json_safe(result)
+@app.get("/api/sm19/physics-engineer/status")
+def sm19_physics_engineer_status():
+    try:
+        engineer = importlib.import_module("sm19_physics_engineer")
+        return engineer.status()
+    except Exception as exc:
+        raise HTTPException(
+            503,
+            f"Physics Engineer unavailable: {type(exc).__name__}: {exc}"
+        )
+
+
+@app.post("/api/sm19/physics-engineer")
+def sm19_physics_engineer(body: SM19PhysicsEngineerRequest):
+    try:
+        engineer = importlib.import_module("sm19_physics_engineer")
+
+        result = engineer.run_engineering_request(
+            _load_sm19(),
+            body.goal,
+            body.parameters,
+            generate_code=body.generate_code,
+            output_dir=MEDIA_DIR,
+        )
+
+        return _json_safe(result)
+
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+    except Exception as exc:
+        raise HTTPException(
+            502,
+            f"SM19 Physics Engineer failed: {type(exc).__name__}: {exc}"
+        )
 @app.post("/api/sm19/nbody")
 def sm19_nbody(body: SM19NBodyRequest):
     """Run bounded direct-gravity N-body integration and render one 4096x4096 image."""
