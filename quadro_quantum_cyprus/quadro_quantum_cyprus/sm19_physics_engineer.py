@@ -394,7 +394,7 @@ Rules:
     }
     raw, model = _openrouter_call(
         [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(user, ensure_ascii=False, default=str)}],
-        json_mode=True, max_tokens=2200,
+        json_mode=True, max_tokens=1800,
     )
     plan = _parse_json_object(raw)
     required = ["fidelity_assessment", "implemented_physics", "partial_physics", "missing_physics", "selected_equations", "solver_architecture", "implementation_work", "validation_tests", "priority_order"]
