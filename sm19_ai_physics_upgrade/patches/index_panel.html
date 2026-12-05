@@ -1,0 +1,37 @@
+INDEX.HTML — ADD THE AI PHYSICS ENGINEER PANEL
+
+In static/index.html, find this existing paragraph inside section id="sm19":
+
+<p class="lead">Run your existing SM19 scientific renderer on the server's CPU. Hosted jobs use conservative preview settings; full GPU workloads remain on your PC.</p>
+
+Paste the following panel immediately BELOW that paragraph:
+
+<div class="panel" id="sm19-physics-engineer">
+  <div class="panelhead">
+    <h2>SM19 · AI Physics Engineer</h2>
+    <span class="muted" id="physics-ai-status">Checking OpenRouter…</span>
+  </div>
+  <p class="muted">
+    OpenRouter audits the installed physics models, identifies missing physical mechanisms,
+    selects governing equations and solvers, calculates values with local validated formulas,
+    and can generate an additive implementation draft.
+  </p>
+  <label class="muted" for="physics-ai-goal">Physics target / engineering instruction</label>
+  <textarea id="physics-ai-goal" rows="5" spellcheck="false">Audit the existing SM19 black-hole simulation as a physics engine, not just a rendered image. Preserve its current Schwarzschild ray tracer, thin-disk renderer and Newtonian N-body engine. Determine which additional physics is needed for the requested black-hole fidelity. Evaluate Kerr spacetime and geodesics, relativistic matter motion, plasma and magnetic-field evolution, covariant radiation transfer, emission/absorption/scattering, synchrotron radiation, conservation constraints and convergence tests. Choose the necessary equations and numerical methods for this target, distinguish existing from missing physics, and specify additive implementation work. Do not invent physical measurements or claim an unsolved model is already implemented.</textarea>
+
+  <label class="muted" for="physics-ai-parameters" style="margin-top:10px">Physical parameters (JSON, SI units where applicable)</label>
+  <textarea id="physics-ai-parameters" rows="5" spellcheck="false">{
+  "mass_solar": 10,
+  "dimensionless_spin": 0.9,
+  "orbit_orientation": "prograde"
+}</textarea>
+  <p class="muted">The values above are editable example inputs, not measured properties of a real object. Remove or change them for your chosen system.</p>
+
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
+    <button class="primary" id="physics-ai-analyze">Analyze gaps + solve formulas</button>
+    <button class="primary" id="physics-ai-build">Analyze + generate implementation</button>
+  </div>
+  <div id="physics-ai-message" class="muted" style="margin-top:12px">Ready · OpenRouter status will appear above.</div>
+  <div id="physics-ai-links" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px"></div>
+  <pre id="physics-ai-result" style="white-space:pre-wrap;overflow:auto;max-height:560px;color:#ddd;padding:14px;margin-top:12px">No physics audit has been run yet.</pre>
+</div>

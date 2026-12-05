@@ -1,0 +1,36 @@
+MAIN.PY — ADD THE API ROUTES
+
+Find the end of the existing /api/sm19/nbody endpoint, then find:
+
+SM19_WEB_PARAMETERS = {
+
+Paste this block immediately ABOVE SM19_WEB_PARAMETERS:
+
+@app.get("/api/sm19/physics-engineer/status")
+def sm19_physics_engineer_status():
+    from sm19_physics_engineer import status
+    return status()
+
+
+@app.post("/api/sm19/physics-engineer")
+def sm19_physics_engineer(body: SM19PhysicsEngineerRequest):
+    from sm19_physics_engineer import run_engineering_request
+
+    try:
+        result = run_engineering_request(
+            sm19=_load_sm19(),
+            goal=body.goal,
+            parameters=body.parameters,
+            generate_code=body.generate_implementation,
+            output_dir=MEDIA_DIR,
+        )
+        return _json_safe(result)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(502, f"SM19 Physics Engineer: {exc}")
+    except Exception as exc:
+        raise HTTPException(
+            500,
+            f"SM19 Physics Engineer failed: {type(exc).__name__}: {exc}",
+        )

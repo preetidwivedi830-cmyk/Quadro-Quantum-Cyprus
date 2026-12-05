@@ -1,0 +1,11 @@
+MAIN.PY — USE OPENROUTER AUTO-CODE FOR THE EXISTING CODE MODE
+
+Inside _code_generation_engines(), locate the OpenRouter call containing:
+
+model="openai/gpt-oss-20b",
+
+Replace only that line with:
+
+model=os.getenv("OPENROUTER_CODE_MODEL", "openrouter/auto-code"),
+
+The new SM19 physics engineer uses OPENROUTER_PHYSICS_MODEL (default openrouter/auto) for physics planning and OPENROUTER_CODE_MODEL (default openrouter/auto-code) for implementation drafts.

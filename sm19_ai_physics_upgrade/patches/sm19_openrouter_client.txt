@@ -1,0 +1,24 @@
+SM19.PY — MAKE THE EXISTING OPTIONAL SM19 AI INTERPRETER USE OPENROUTER
+
+Inside class AnjayAIClient, replace its existing __init__ method with:
+
+    def __init__(self, base_url=None, api_key=None, model=None, timeout=90):
+        openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+        self.base_url = (
+            base_url
+            or os.getenv("ANJAY_BASE_URL", "").strip()
+            or ("https://openrouter.ai/api/v1" if openrouter_key else "")
+        ).rstrip("/")
+        self.api_key = (
+            api_key
+            or os.getenv("ANJAY_API_KEY", "").strip()
+            or openrouter_key
+        )
+        self.model = (
+            model
+            or os.getenv("ANJAY_MODEL", "").strip()
+            or os.getenv("OPENROUTER_PHYSICS_MODEL", "openrouter/auto").strip()
+        )
+        self.timeout = timeout
+
+This preserves explicit ANJAY_* overrides and uses OpenRouter only as the fallback. Existing SM19 local physics modes remain local.

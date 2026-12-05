@@ -1,0 +1,5 @@
+MAIN.PY — ADD THE RATE LIMIT
+
+Inside the existing RATE_LIMITS dictionary, add this entry (keep the comma on the preceding entry):
+
+    "/api/sm19/physics-engineer": (3, 60),
