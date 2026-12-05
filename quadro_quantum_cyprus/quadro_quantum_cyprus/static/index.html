@@ -614,6 +614,90 @@ label{display:block}
   <h3>Numerical physics report</h3>
   <pre id="nbody-report" style="white-space:pre-wrap;overflow:auto;max-height:420px;color:#ddd;padding:12px">No simulation completed yet.</pre>
 </div>
+    <!-- SM19 AUTONOMOUS AI PHYSICS ENGINEER -->
+<div class="panel" id="sm19-physics-engineer">
+
+  <div class="panelhead">
+    <h2>SM19 · AI Physics Engineer</h2>
+    <span class="muted" id="sm19-physics-ai-status">
+      Connecting OpenRouter...
+    </span>
+  </div>
+
+  <p class="lead">
+    Anjay audits the existing physics engine, identifies missing physical
+    models, selects governing equations, performs calculations,
+    and generates additive implementation drafts.
+  </p>
+
+  <label class="muted" for="sm19-physics-goal">
+    Physics objective
+  </label>
+
+  <textarea
+    id="sm19-physics-goal"
+    rows="5"
+    style="width:100%;margin:8px 0 15px"
+  >Audit and extend SM19 toward a physically self-consistent rotating Kerr black-hole system. Preserve existing Schwarzschild ray tracing, N-body dynamics and all existing modules. Identify missing physical models, select the governing equations, calculate measurable quantities, specify numerical solvers, and design validation tests for relativistic motion, gravitational lensing, accretion disk physics, plasma dynamics and radiation transport.</textarea>
+
+  <label class="muted" for="sm19-physics-parameters">
+    Physical parameters (JSON)
+  </label>
+
+  <textarea
+    id="sm19-physics-parameters"
+    rows="7"
+    spellcheck="false"
+    style="width:100%;margin:8px 0 15px;font-family:monospace"
+  >{
+  "mass_solar": 10,
+  "dimensionless_spin": 0.7,
+  "orbit_orientation": "prograde",
+  "eddington_ratio": 0.1,
+  "radiative_efficiency": 0.1,
+  "disk_radius_rg": 10
+}</textarea>
+
+  <label style="display:flex;align-items:center;gap:10px;margin:14px 0">
+    <input
+      type="checkbox"
+      id="sm19-physics-generate-code"
+      style="flex:0 0 auto"
+    >
+    <span>
+      Generate implementation draft using OpenRouter AI Code
+    </span>
+  </label>
+
+  <button
+    class="primary"
+    id="sm19-physics-ai-run"
+    style="width:100%;margin-top:10px"
+  >
+    ANALYZE & ENGINEER PHYSICS
+  </button>
+
+  <div
+    id="sm19-physics-ai-progress"
+    class="muted"
+    style="margin-top:15px"
+  >
+    Ready · Waiting for physics objective
+  </div>
+
+  <div
+    id="sm19-physics-ai-links"
+    style="display:flex;gap:15px;flex-wrap:wrap;margin-top:15px"
+  ></div>
+
+  <h3>AI Physics Engineering Report</h3>
+
+  <pre
+    id="sm19-physics-ai-report"
+    style="white-space:pre-wrap;overflow:auto;max-height:650px;color:#ddd;padding:15px"
+  >No engineering analysis completed.</pre>
+
+</div>
     <div class="eyebrow">ANJAY SCIENCE MODULE / 19</div>
     <h1 style="font-size:44px">SM19 Lab</h1>
     <p class="lead">Run your existing SM19 scientific renderer on the server's CPU. Hosted jobs use conservative preview settings; full GPU workloads remain on your PC.</p>
@@ -882,6 +966,166 @@ $('#chatform').addEventListener('submit',async e=>{
   }
 });
 // SM19 N-BODY SIMULATION CONTROLLER
+// SM19 AUTONOMOUS AI PHYSICS ENGINEER
+
+async function refreshSM19PhysicsAIStatus() {
+  const status = $('#sm19-physics-ai-status');
+
+  try {
+    const response = await fetch(
+      '/api/sm19/physics-engineer/status'
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.detail || 'Status unavailable');
+    }
+
+    status.textContent = data.configured
+      ? 'OpenRouter connected · ' + data.planner_model
+      : 'OpenRouter API key missing';
+
+  } catch (error) {
+    status.textContent = 'AI engine unavailable: ' + error.message;
+  }
+}
+
+refreshSM19PhysicsAIStatus();
+
+
+$('#sm19-physics-ai-run').addEventListener('click', async () => {
+
+  const btn = $('#sm19-physics-ai-run');
+  const progress = $('#sm19-physics-ai-progress');
+  const report = $('#sm19-physics-ai-report');
+  const links = $('#sm19-physics-ai-links');
+
+  btn.disabled = true;
+  links.replaceChildren();
+
+  try {
+
+    const goal = $('#sm19-physics-goal').value.trim();
+
+    if (goal.length < 8) {
+      throw new Error('Enter a more detailed physics objective.');
+    }
+
+    let parameters;
+
+    try {
+      parameters = JSON.parse(
+        $('#sm19-physics-parameters').value
+      );
+    } catch {
+      throw new Error('Physical parameters must be valid JSON.');
+    }
+
+    if (
+      !parameters ||
+      typeof parameters !== 'object' ||
+      Array.isArray(parameters)
+    ) {
+      throw new Error('Physical parameters must be a JSON object.');
+    }
+
+    const generateCode =
+      $('#sm19-physics-generate-code').checked;
+
+    progress.textContent =
+      'Anjay is auditing existing SM19 physics and equations...';
+
+    report.textContent =
+      'OpenRouter physics analysis in progress...';
+
+    const response = await fetch(
+      '/api/sm19/physics-engineer',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          goal,
+          parameters,
+          generate_code: generateCode
+        })
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        typeof data.detail === 'string'
+          ? data.detail
+          : JSON.stringify(data.detail || data)
+      );
+    }
+
+    // Display the complete engineering report.
+    report.textContent = JSON.stringify(data, null, 2);
+
+    // Add safe links to generated files.
+    const addLink = (url, label) => {
+      if (
+        typeof url !== 'string' ||
+        !url.startsWith('/api/generated/')
+      ) return;
+
+      const link = document.createElement('a');
+
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = label;
+
+      link.style.color = '#55f2ff';
+      link.style.textDecoration = 'underline';
+
+      links.appendChild(link);
+    };
+
+    if (data.implementation_draft) {
+      addLink(
+        data.implementation_draft.url,
+        'Open generated Python implementation'
+      );
+    }
+
+    addLink(
+      data.report_url,
+      'Open complete engineering report'
+    );
+
+    const plan = data.plan || {};
+
+    progress.textContent =
+      'Analysis complete · ' +
+      (plan.model || data.planner_provider || 'OpenRouter') +
+      ' · ' +
+      (plan.selected_equations || []).length +
+      ' selected equations';
+
+    if (data.implementation_draft) {
+      progress.textContent +=
+        ' · Implementation draft generated';
+    }
+
+  } catch (error) {
+
+    progress.textContent =
+      'Physics Engineer error: ' + error.message;
+
+    report.textContent =
+      error.stack || error.message;
+
+  } finally {
+    btn.disabled = false;
+  }
+
+});
 $('#nbody-run').addEventListener('click', async () => {
   const btn = $('#nbody-run');
   const status = $('#nbody-status');
