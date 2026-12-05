@@ -259,14 +259,6 @@ def _openrouter_call(messages: list[dict[str, str]], *, code: bool = False,
             "enabled": False,
             "exclude": True
         }
-        if effort not in {"minimal", "low", "medium"}:
-            effort = "minimal"
-
-        payload["reasoning"] = {
-            "effort": effort,
-            "exclude": True
-        }
-
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
     if model in {"openrouter/auto", "openrouter/auto-code", "openrouter/auto-beta"}:
