@@ -253,6 +253,20 @@ def _openrouter_call(messages: list[dict[str, str]], *, code: bool = False,
         "temperature": 0.1 if not code else 0.15,
         "max_tokens": max_tokens,
     }
+    if not code:
+        effort = os.getenv(
+            "OPENROUTER_PHYSICS_REASONING_EFFORT",
+            "minimal"
+        ).strip().lower()
+
+        if effort not in {"minimal", "low", "medium"}:
+            effort = "minimal"
+
+        payload["reasoning"] = {
+            "effort": effort,
+            "exclude": True
+        }
+
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
     if model in {"openrouter/auto", "openrouter/auto-code", "openrouter/auto-beta"}:
@@ -271,14 +285,66 @@ def _openrouter_call(messages: list[dict[str, str]], *, code: bool = False,
         detail = response.text[:1800]
         raise RuntimeError(f"OpenRouter HTTP {response.status_code}: {detail}")
     data = response.json()
-    try:
-        content = data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as exc:
-        raise RuntimeError("OpenRouter returned no assistant message content") from exc
+
+    if isinstance(data.get("error"), dict):
+        error = data["error"]
+        raise RuntimeError(
+            f"OpenRouter error {error.get('code')}: "
+            f"{error.get('message', 'Unknown provider error')}"
+        )
+
+    choices = data.get("choices") or []
+
+    if not choices:
+        raise RuntimeError(
+            "OpenRouter returned no choices. "
+            f"Response ID: {data.get('id')}; "
+            f"response: {json.dumps(data)[:1200]}"
+        )
+
+    choice = choices[0] or {}
+    message = choice.get("message") or {}
+    content = message.get("content")
+    finish_reason = choice.get("finish_reason")
+
     if isinstance(content, list):
-        content = "\n".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
+        content = "\n".join(
+            str(part.get("text", ""))
+            for part in content
+            if isinstance(part, dict)
+        )
+
     if not isinstance(content, str) or not content.strip():
-        raise RuntimeError("OpenRouter returned an empty response")
+        usage = data.get("usage") or {}
+        completion_details = usage.get("completion_tokens_details") or {}
+
+        reasoning_tokens = completion_details.get("reasoning_tokens", "unknown")
+
+        if finish_reason == "length":
+            raise RuntimeError(
+                "OpenRouter exhausted its output-token budget before "
+                "producing the physics report. "
+                f"Model: {data.get('model', model)}; "
+                f"reasoning tokens: {reasoning_tokens}; "
+                f"requested budget: {max_tokens}. "
+                "Use minimal reasoning or a model with a larger affordable output budget."
+            )
+
+        if finish_reason == "tool_calls":
+            raise RuntimeError(
+                "OpenRouter requested a tool call instead of returning "
+                "the required physics JSON report."
+            )
+
+        raise RuntimeError(
+            "OpenRouter returned empty content. "
+            f"Model: {data.get('model', model)}; "
+            f"provider: {data.get('provider', 'unknown')}; "
+            f"finish_reason: {finish_reason}; "
+            f"response_id: {data.get('id')}; "
+            f"reasoning_tokens: {reasoning_tokens}"
+        )
+
     used_model = str(data.get("model") or model)
     return content.strip(), used_model
 
