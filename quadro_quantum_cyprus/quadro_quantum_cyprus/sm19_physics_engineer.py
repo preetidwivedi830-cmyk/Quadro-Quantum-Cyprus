@@ -353,6 +353,14 @@ def _openrouter_call(messages: list[dict[str, str]], *, code: bool = False,
                     for part in content
                     if isinstance(part, dict)
                 )
+            if finish_reason == "length":
+                fallback_usage = data.get("usage") or {}
+                fallback_details = fallback_usage.get("completion_tokens_details") or {}
+                raise RuntimeError(
+                    f"Physics planner fallback {data.get('model', fallback_model)} "
+                    f"also exhausted the {max_tokens}-token output budget; "
+                    f"reasoning tokens: {fallback_details.get('reasoning_tokens', 'unknown')}."
+                )
 
     if not isinstance(content, str) or not content.strip():
         usage = data.get("usage") or {}
@@ -367,7 +375,7 @@ def _openrouter_call(messages: list[dict[str, str]], *, code: bool = False,
                 f"Model: {data.get('model', model)}; "
                 f"reasoning tokens: {reasoning_tokens}; "
                 f"requested budget: {max_tokens}. "
-                "Use minimal reasoning or a model with a larger affordable output budget."
+                "The planner fallback also could not complete the report. Check the configured fallback model or output budget."
             )
 
         if finish_reason == "tool_calls":
