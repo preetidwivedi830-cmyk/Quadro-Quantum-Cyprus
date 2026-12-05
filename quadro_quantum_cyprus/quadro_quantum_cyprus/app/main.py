@@ -80,6 +80,7 @@ RATE_LIMITS = {
     "/api/sm19/render": (5, 60),
     "/api/sm19/compute": (60, 60),
     "/api/sm/execute": (40, 60),
+    "/api/sm19/nbody": (1, 60),
 }
 
 SCIENTIFIC_KEYWORDS = (
@@ -116,7 +117,15 @@ class SM19RenderRequest(BaseModel):
     mode: str = Field(min_length=1, max_length=80)
     prompt: str = Field(default="", max_length=2000)
     parameters: dict[str, Any] = Field(default_factory=dict)
-
+class SM19NBodyRequest(BaseModel):
+    positions_m: list[list[float]] = Field(min_length=2, max_length=24)
+    velocities_m_s: list[list[float]] = Field(min_length=2, max_length=24)
+    masses_kg: list[float] = Field(min_length=2, max_length=24)
+    duration_s: float = Field(gt=0, le=1.0e15)
+    dt_max_s: float = Field(gt=0, le=1.0e12)
+    softening_m: float = Field(default=0.0, ge=0.0, le=1.0e70)
+    max_steps: int = Field(default=4000, ge=10, le=4000)
+    history_stride: int = Field(default=10, ge=1, le=1000)
 class SMExecuteRequest(BaseModel):
     module: str = Field(pattern=r"^sm(?:[1-9]|1[0-9]|20)$")
     operation: str = Field(min_length=1, max_length=80)
@@ -649,7 +658,156 @@ def sm19_compute(body: SM19ComputeRequest):
         spectrum_points=body.spectrum_points,
     )
     return _json_safe(result)
+@app.post("/api/sm19/nbody")
+def sm19_nbody(body: SM19NBodyRequest):
+    """Run bounded direct-gravity N-body integration and render one 4096x4096 image."""
+    import numpy as np
 
+    count = len(body.positions_m)
+
+    if not 2 <= count <= 24:
+        raise HTTPException(422, "Use between 2 and 24 bodies.")
+
+    if len(body.velocities_m_s) != count or len(body.masses_kg) != count:
+        raise HTTPException(422, "Positions, velocities, and masses must match.")
+
+    if any(len(row) != 3 for row in body.positions_m):
+        raise HTTPException(422, "Each position needs exactly 3 coordinates.")
+
+    if any(len(row) != 3 for row in body.velocities_m_s):
+        raise HTTPException(422, "Each velocity needs exactly 3 components.")
+
+    positions = np.asarray(body.positions_m, dtype=np.float64)
+    velocities = np.asarray(body.velocities_m_s, dtype=np.float64)
+    masses = np.asarray(body.masses_kg, dtype=np.float64)
+
+    if not (
+        np.all(np.isfinite(positions))
+        and np.all(np.isfinite(velocities))
+        and np.all(np.isfinite(masses))
+    ):
+        raise HTTPException(422, "All input values must be finite.")
+
+    if np.any(masses <= 0):
+        raise HTTPException(422, "Every body must have a positive mass.")
+
+    if (
+        np.max(np.abs(positions)) > 1.0e70
+        or np.max(np.abs(velocities)) > 1.0e70
+        or np.max(np.abs(masses)) > 1.0e70
+    ):
+        raise HTTPException(422, "Input magnitudes exceed the supported numerical range.")
+
+    if body.softening_m == 0:
+        for i in range(count):
+            distances = np.linalg.norm(positions[i + 1:] - positions[i], axis=1)
+            if np.any(distances == 0):
+                raise HTTPException(
+                    422,
+                    "Two bodies occupy the same position. Use nonzero softening or separate them."
+                )
+
+    sm19 = _load_sm19()
+
+    filename = f"sm19_nbody_{uuid.uuid4().hex}.png"
+    output_path = MEDIA_DIR / filename
+    report_path = output_path.with_suffix(".report.json")
+
+    try:
+        simulation = sm19.sm19_nbody_adaptive_simulation(
+            positions_m=positions,
+            velocities_m_s=velocities,
+            masses_kg=masses,
+            duration_s=body.duration_s,
+            dt_max_s=body.dt_max_s,
+            softening_m=body.softening_m,
+            max_steps=body.max_steps,
+            history_stride=body.history_stride,
+        )
+
+        render = sm19.sm19_render_nbody_4096(
+            simulation,
+            output_path=str(output_path),
+            width=4096,
+            height=4096,
+        )
+
+        report = {
+            "simulation": {
+                key: value
+                for key, value in simulation.items()
+                if not isinstance(value, np.ndarray)
+            },
+            "render": render,
+            "units": {
+                "position": "m",
+                "velocity": "m/s",
+                "mass": "kg",
+                "time": "s",
+                "energy": "J",
+                "momentum": "kg*m/s",
+                "acceleration": "m/s^2",
+            },
+            "accuracy_scope": (
+                "Direct Newtonian point-mass gravity with adaptive velocity-Verlet. "
+                "Numerical mechanical-energy and momentum errors are measured. "
+                "This does not solve general relativity, collisions, hydrodynamics, "
+                "magnetohydrodynamics, radiation transport, or nuclear reactions."
+            ),
+            "hosted_limits": {
+                "maximum_bodies": 24,
+                "maximum_steps": 4000,
+                "history_stride": body.history_stride,
+            },
+        }
+
+        report_path.write_text(
+            json.dumps(
+                _json_safe(report),
+                ensure_ascii=False,
+                indent=2,
+                allow_nan=False,
+            ),
+            encoding="utf-8",
+        )
+
+    except Exception as exc:
+        for generated in (output_path, report_path):
+            try:
+                generated.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        raise HTTPException(
+            500,
+            f"SM19 N-body simulation failed: {type(exc).__name__}: {exc}",
+        )
+
+    return {
+        "status": simulation["status"],
+        "image_url": f"/api/generated/{filename}",
+        "report_url": f"/api/generated/{report_path.name}",
+        "metrics": {
+            "solver": simulation["solver"],
+            "steps": simulation["steps"],
+            "duration_completed_s": simulation["duration_completed_s"],
+            "relative_mechanical_energy_error": (
+                simulation["relative_mechanical_energy_error"]
+            ),
+            "momentum_error_kg_m_s": simulation["momentum_error_kg_m_s"],
+            "center_of_mass_drift_m": simulation["center_of_mass_drift_m"],
+            "minimum_timestep_s": simulation["minimum_timestep_s"],
+            "maximum_acceleration_m_s2": (
+                simulation["maximum_acceleration_m_s2"]
+            ),
+        },
+        "render": {
+            "width": render["width"],
+            "height": render["height"],
+            "format": render["format"],
+            "bodies": render["bodies"],
+        },
+    }
 SM19_WEB_PARAMETERS = {
     "body_type", "temperature", "temperature_K", "temperature_k", "wavelength_min_nm",
     "wavelength_max_nm", "samples", "width", "height", "size", "seed", "n_particles",
