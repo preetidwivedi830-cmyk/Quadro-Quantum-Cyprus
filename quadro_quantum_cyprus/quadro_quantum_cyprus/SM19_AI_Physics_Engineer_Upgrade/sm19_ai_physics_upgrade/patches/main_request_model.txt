@@ -1,0 +1,12 @@
+MAIN.PY — ADD THE REQUEST MODEL
+
+Find this existing class:
+
+class SMExecuteRequest(BaseModel):
+
+Paste this block immediately ABOVE it:
+
+class SM19PhysicsEngineerRequest(BaseModel):
+    goal: str = Field(min_length=8, max_length=6000)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    generate_implementation: bool = False
