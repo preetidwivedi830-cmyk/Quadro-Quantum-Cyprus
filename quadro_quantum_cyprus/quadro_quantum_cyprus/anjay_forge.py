@@ -1,0 +1,913 @@
+"""Anjay Forge 500: additive provider-routed generation and static validation.
+
+Existing source programs are read for AST/interface inventory and hashes only.
+Generated modules are compiled and inspected, never executed by this hosted service.
+"""
+from __future__ import annotations
+
+import ast
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import requests
+
+TASK_COUNT = 500
+PHASE_COUNT = 20
+TASKS_PER_PHASE = 25
+BATCH_SIZE = 10
+JOB_LOCK = threading.RLock()
+JOBS: dict[str, dict[str, Any]] = {}
+EXCLUDED_DIRS = {
+    ".git", "__pycache__", ".venv", "venv", "node_modules",
+    "media_output", "runtime_sessions", "anjay_forge_jobs",
+    "reference", "SM19_AI_Physics_Engineer_Upgrade",
+}
+FORBIDDEN_IMPORTS = {
+    "subprocess", "socket", "ctypes", "multiprocessing", "pty",
+    "pickle", "marshal", "importlib", "builtins", "winreg",
+}
+FORBIDDEN_NAMES = {
+    "eval", "exec", "open", "__import__", "input", "breakpoint",
+    "compile", "globals", "locals",
+}
+FORBIDDEN_ATTRIBUTES = {"system", "popen", "Popen", "spawn", "fork", "execv"}
+
+PHASE_FALLBACKS = [
+    ("Scope and acceptance", "Translate the requested outcome into precise scope, constraints, and acceptance conditions."),
+    ("Architecture and boundaries", "Define module boundaries and separate new code from existing Anjay programs."),
+    ("Shared contracts", "Define stable data contracts, interfaces, and naming conventions used by every part."),
+    ("Source compatibility", "Map existing programs, public symbols, dependencies, and safe adapter boundaries."),
+    ("Configuration", "Design validated configuration, defaults, and environment-variable handling."),
+    ("Input parsing", "Parse user input and requests into normalized internal structures."),
+    ("Input validation", "Validate types, limits, ranges, required fields, and invalid states."),
+    ("Core data models", "Implement the data structures and serialization contracts."),
+    ("Core algorithms", "Implement the core domain algorithms in small, testable units."),
+    ("Domain services", "Build domain services that compose the core algorithms."),
+    ("Provider adapters", "Build provider-neutral interfaces and provider-specific adapters."),
+    ("Provider orchestration", "Implement routing, retries, provider selection, and graceful fallback."),
+    ("Compatibility adapters", "Bridge new components to existing program interfaces without editing them."),
+    ("Persistence and state", "Handle job state, checkpoints, metadata, and bounded persistence."),
+    ("API integration", "Expose the new functionality through narrow, validated API operations."),
+    ("User interface integration", "Create clear controls, progress reporting, and accessible results."),
+    ("Diagnostics and logging", "Add structured errors, progress metrics, and diagnostic reports."),
+    ("Validation and security", "Add static checks, safety boundaries, resource limits, and input hardening."),
+    ("Testing and integration", "Add deterministic tests, integration checks, and regression coverage."),
+    ("Packaging and documentation", "Package the parts, document dependency order, and define a review-first run path."),
+]
+TASK_ROLES = [
+    "public interface contract", "request and response schema", "input normalization",
+    "validation rules", "error taxonomy", "configuration boundary",
+    "type definitions", "serialization helper", "compatibility adapter",
+    "existing-program bridge", "domain utility", "core operation",
+    "edge-case handling", "resource guard", "provider-neutral interface",
+    "provider implementation", "retry and fallback policy", "status reporting",
+    "persistence helper", "API boundary", "user-facing integration",
+    "diagnostic report", "unit-level checks", "integration checks",
+    "documentation and acceptance notes",
+]
+
+
+def configured_providers() -> list[dict[str, str]]:
+    """Return configured providers without exposing secret values."""
+    providers: list[dict[str, str]] = []
+    if os.getenv("GEMINI_API_KEY", "").strip():
+        providers.append({
+            "name": "Gemini", "kind": "gemini",
+            "model": os.getenv("ANJAY_FORGE_GEMINI_MODEL", "gemini-2.5-flash"),
+            "key_env": "GEMINI_API_KEY",
+        })
+    if os.getenv("GROQ_API_KEY", "").strip():
+        providers.append({
+            "name": "Groq", "kind": "openai",
+            "url": "https://api.groq.com/openai/v1/chat/completions",
+            "model": os.getenv("ANJAY_FORGE_GROQ_MODEL", "llama-3.3-70b-versatile"),
+            "key_env": "GROQ_API_KEY",
+        })
+    if os.getenv("OPENROUTER_API_KEY", "").strip():
+        providers.append({
+            "name": "OpenRouter", "kind": "openai",
+            "url": "https://openrouter.ai/api/v1/chat/completions",
+            "model": os.getenv("ANJAY_FORGE_OPENROUTER_MODEL", "openai/gpt-oss-20b"),
+            "key_env": "OPENROUTER_API_KEY",
+        })
+    if os.getenv("META_API_KEY", "").strip():
+        providers.append({
+            "name": "Meta AI", "kind": "openai",
+            "url": "https://api.llama.com/compat/v1/chat/completions",
+            "model": os.getenv("ANJAY_FORGE_META_MODEL", "Llama-4-Maverick-17B-128E-Instruct-FP8"),
+            "key_env": "META_API_KEY",
+        })
+    return providers
+
+
+def provider_status() -> dict[str, Any]:
+    providers = configured_providers()
+    return {
+        "configured_count": len(providers),
+        "providers": [
+            {"name": p["name"], "model": p["model"], "configured": True}
+            for p in providers
+        ],
+        "task_count": TASK_COUNT,
+        "batch_size": BATCH_SIZE,
+        "safety": "Generated source is compiled and statically inspected, never executed by the hosted service.",
+    }
+
+
+def _call_provider(provider: dict[str, str], prompt: str, max_tokens: int = 7000) -> str:
+    key = os.getenv(provider["key_env"], "").strip()
+    if not key:
+        raise RuntimeError(f"{provider['name']} key is no longer configured.")
+    if provider["kind"] == "gemini":
+        endpoint = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + provider["model"] + ":generateContent"
+        )
+        response = requests.post(
+            endpoint,
+            params={"key": key},
+            json={
+                "systemInstruction": {
+                    "parts": [{
+                        "text": "You are an Anjay Forge software engineer. Follow the requested JSON schema exactly. "
+                                "Write maintainable, compatible code. Never modify existing project files."
+                    }]
+                },
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.15,
+                    "maxOutputTokens": max_tokens,
+                    "responseMimeType": "application/json",
+                },
+            },
+            timeout=(20, 180),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        candidates = payload.get("candidates") or []
+        parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
+        result = "\n".join(str(part.get("text", "")) for part in parts if part.get("text"))
+        if not result.strip():
+            raise RuntimeError("Gemini returned an empty response.")
+        return result
+
+    response = requests.post(
+        provider["url"],
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://quadro-quantum-cyprus-3.onrender.com",
+            "X-Title": "Anjay Forge 500",
+        },
+        json={
+            "model": provider["model"],
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an Anjay Forge software engineer. Return only valid JSON in the exact schema requested. "
+                        "Write maintainable, compatible code. Do not modify existing project files."
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.15,
+            "max_tokens": max_tokens,
+        },
+        timeout=(20, 180),
+    )
+    response.raise_for_status()
+    payload = response.json()
+    choices = payload.get("choices") or []
+    message = choices[0].get("message", {}) if choices else {}
+    result = message.get("content", "")
+    if isinstance(result, list):
+        result = "\n".join(
+            str(item.get("text", "")) for item in result
+            if isinstance(item, dict) and item.get("text")
+        )
+    if not isinstance(result, str) or not result.strip():
+        raise RuntimeError(f"{provider['name']} returned an empty response.")
+    return result
+
+
+def _extract_json(raw: str) -> dict[str, Any]:
+    text = str(raw or "").strip()
+    fence = chr(96) * 3
+    if text.startswith(fence):
+        text = re.sub(r"^" + re.escape(fence) + r"(?:json)?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s*" + re.escape(fence) + r"$", "", text)
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("Provider response did not contain a JSON object.")
+    payload, _ = json.JSONDecoder().raw_decode(text[start:])
+    if not isinstance(payload, dict):
+        raise ValueError("Provider JSON root must be an object.")
+    return payload
+
+
+def _module_name(path: Path, root: Path) -> str:
+    parts = list(path.relative_to(root).with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts) or path.stem
+
+
+def inspect_existing_programs(base_dir: str | Path) -> dict[str, Any]:
+    """Read project Python files and extract AST interfaces; do not import or edit them."""
+    root = Path(base_dir).resolve()
+    files: list[dict[str, Any]] = []
+    hashes: dict[str, str] = {}
+    modules: set[str] = set()
+    for path in sorted(root.rglob("*.py")):
+        try:
+            relative = path.relative_to(root)
+            if path.is_symlink() or any(part in EXCLUDED_DIRS for part in relative.parts):
+                continue
+            size = path.stat().st_size
+            if size > 900_000:
+                continue
+            source = path.read_text(encoding="utf-8", errors="replace")
+            digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+            key = str(relative).replace("\\", "/")
+            hashes[key] = digest
+            modules.add(_module_name(path, root))
+            try:
+                tree = ast.parse(source, filename=key)
+                functions = [
+                    node.name for node in tree.body
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and not node.name.startswith("_")
+                ][:100]
+                classes = [
+                    node.name for node in tree.body
+                    if isinstance(node, ast.ClassDef) and not node.name.startswith("_")
+                ][:80]
+                imports: list[str] = []
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Import):
+                        imports.extend(alias.name for alias in node.names)
+                    elif isinstance(node, ast.ImportFrom) and node.module:
+                        imports.append(node.module)
+                doc = ast.get_docstring(tree) or ""
+                syntax = "ok"
+            except SyntaxError as exc:
+                functions, classes, imports, doc = [], [], [], ""
+                syntax = f"syntax_error:{exc.lineno}:{exc.msg}"
+            files.append({
+                "path": key,
+                "module": _module_name(path, root),
+                "sha256": digest,
+                "bytes": size,
+                "syntax": syntax,
+                "public_functions": functions,
+                "public_classes": classes,
+                "imports": sorted(set(imports))[:100],
+                "module_docstring": doc[:500],
+            })
+        except (OSError, ValueError):
+            continue
+    return {
+        "root_label": root.name,
+        "file_count": len(files),
+        "files": files[:250],
+        "hashes": hashes,
+        "module_names": sorted(modules),
+    }
+
+
+def _phase_plan(request_text: str, inventory: dict[str, Any],
+                providers: list[dict[str, str]], provider_counts: dict[str, int]
+                ) -> tuple[list[tuple[str, str]], str]:
+    planner = next((p for p in providers if p["kind"] == "gemini"), providers[0])
+    compact_inventory = [
+        {
+            "path": item["path"],
+            "module": item["module"],
+            "functions": item["public_functions"][:18],
+            "classes": item["public_classes"][:12],
+            "imports": item["imports"][:12],
+        }
+        for item in inventory["files"][:100]
+    ]
+    prompt = (
+        "Create a 20-stage dependency-ordered engineering plan for this request. "
+        "Return JSON only: {\"phases\":[{\"name\":\"...\",\"goal\":\"...\"}]} with exactly 20 phases. "
+        "Keep each name under 60 characters and each goal under 220 characters.\n\n"
+        f"USER REQUEST:\n{request_text[:6000]}\n\n"
+        f"EXISTING PROGRAM INTERFACE INVENTORY:\n{json.dumps(compact_inventory, ensure_ascii=False)[:18000]}\n\n"
+        "Existing programs are read-only. Add compatible modules; do not edit existing files."
+    )
+    try:
+        raw = _call_provider(planner, prompt, max_tokens=5000)
+        provider_counts[planner["name"]] = provider_counts.get(planner["name"], 0) + 1
+        payload = _extract_json(raw)
+        values = payload.get("phases")
+        if not isinstance(values, list) or len(values) < PHASE_COUNT:
+            raise ValueError("Planner did not return 20 phases.")
+        phases = []
+        for item in values[:PHASE_COUNT]:
+            if not isinstance(item, dict):
+                raise ValueError("Planner phase is malformed.")
+            name = str(item.get("name", "")).strip()[:60]
+            goal = str(item.get("goal", "")).strip()[:220]
+            if not name or not goal:
+                raise ValueError("Planner phase is incomplete.")
+            phases.append((name, goal))
+        return phases, planner["name"]
+    except Exception:
+        return PHASE_FALLBACKS[:], "built-in structured planner"
+
+
+def _make_tasks(request_text: str, phases: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    tasks: list[dict[str, Any]] = []
+    for phase_index, (phase_name, phase_goal) in enumerate(phases):
+        for role_index, role in enumerate(TASK_ROLES):
+            task_id = phase_index * TASKS_PER_PHASE + role_index + 1
+            requires: list[int] = []
+            if phase_index > 0:
+                requires = sorted({
+                    (phase_index - 1) * TASKS_PER_PHASE + role_index + 1,
+                    (phase_index - 1) * TASKS_PER_PHASE + 1,
+                })
+            tasks.append({
+                "id": task_id,
+                "file": f"part_{task_id:03d}.py",
+                "phase_number": phase_index + 1,
+                "phase": phase_name,
+                "phase_goal": phase_goal,
+                "role": role,
+                "objective": (
+                    f"Implement the {role} for phase '{phase_name}'. "
+                    f"Phase goal: {phase_goal} "
+                    f"Project outcome: {request_text[:1200]}"
+                ),
+                "requires": requires,
+            })
+    return tasks
+
+
+def _batch_prompt(request_text: str, tasks: list[dict[str, Any]],
+                  inventory: dict[str, Any]) -> str:
+    compact = [
+        {
+            "path": item["path"], "module": item["module"],
+            "functions": item["public_functions"][:12],
+            "classes": item["public_classes"][:8],
+            "imports": item["imports"][:10],
+        }
+        for item in inventory["files"][:80]
+    ]
+    return (
+        "Generate one Python module for each task in TASKS. Return JSON only in this schema: "
+        "{\"files\":[{\"id\":1,\"code\":\"complete Python source\"}]}. "
+        "Include every supplied task id exactly once. JSON-escape newlines and quotes in code.\n"
+        "Each file must contain a module docstring, optional safe imports, and exactly one public entry point "
+        "def run(context: dict) -> dict. The function returns a dictionary and reads prerequisite outputs "
+        "from context.get('dependency_results', {}). Keep module-level statements to imports, docstring, "
+        "and literal constants only. No top-level code execution. No eval, exec, compile, open, subprocess, "
+        "sockets, shell commands, or network access. You may import existing project modules only when their "
+        "interfaces are present in the inventory. Add small adapters; do not rewrite existing programs.\n\n"
+        f"USER REQUEST:\n{request_text[:6000]}\n\n"
+        f"EXISTING PROGRAMS (read and AST-inspected; read-only):\n{json.dumps(compact, ensure_ascii=False)[:14000]}\n\n"
+        f"TASKS:\n{json.dumps(tasks, ensure_ascii=False)}"
+    )
+
+
+def _generate_batch(batch_index: int, batch: list[dict[str, Any]], request_text: str,
+                    inventory: dict[str, Any], providers: list[dict[str, str]],
+                    provider_counts: dict[str, int]
+                    ) -> tuple[dict[int, str], str, list[str]]:
+    prompt = _batch_prompt(request_text, batch, inventory)
+    errors: list[str] = []
+    selected_index = batch_index % len(providers)
+    ordered = providers[selected_index:] + providers[:selected_index]
+    expected = {task["id"] for task in batch}
+    for provider in ordered:
+        try:
+            raw = _call_provider(provider, prompt, max_tokens=7000)
+            payload = _extract_json(raw)
+            rows = payload.get("files")
+            if not isinstance(rows, list):
+                raise ValueError("Response has no files array.")
+            generated: dict[int, str] = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    task_id = int(row.get("id", row.get("task_id")))
+                except (TypeError, ValueError):
+                    continue
+                code = row.get("code")
+                if task_id in expected and isinstance(code, str):
+                    generated[task_id] = code.strip()
+            if set(generated) != expected:
+                missing = sorted(expected - set(generated))
+                raise ValueError(f"Response missed task IDs {missing}.")
+            with JOB_LOCK:
+                provider_counts[provider["name"]] = provider_counts.get(provider["name"], 0) + 1
+            return generated, provider["name"], errors
+        except Exception as exc:
+            errors.append(f"{provider['name']}: {type(exc).__name__}: {str(exc)[:240]}")
+    return {}, "none", errors
+
+
+def _is_literal(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant):
+        return True
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return all(_is_literal(item) for item in node.elts)
+    if isinstance(node, ast.Dict):
+        return all(key is None or _is_literal(key) for key in node.keys) and all(_is_literal(v) for v in node.values)
+    return False
+
+
+def _validate_generated_code(code: str, filename: str) -> list[str]:
+    problems: list[str] = []
+    if not code.strip():
+        return ["empty source"]
+    if len(code) > 24_000:
+        return ["source exceeds 24,000 character safety limit"]
+    try:
+        compile(code, filename, "exec", dont_inherit=True)
+        tree = ast.parse(code, filename=filename)
+    except (SyntaxError, ValueError, TypeError) as exc:
+        return [f"Python compile error: {type(exc).__name__}: {exc}"]
+
+    runs = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "run"]
+    if len(runs) != 1 or len(runs[0].args.args) < 1:
+        problems.append("must define exactly one top-level def run(context) entry point")
+    if any(isinstance(node, ast.AsyncFunctionDef) and node.name == "run" for node in tree.body):
+        problems.append("run() must be synchronous")
+
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef)):
+            if isinstance(node, ast.FunctionDef) and node.decorator_list:
+                problems.append("decorators are not permitted")
+            continue
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            continue
+        if isinstance(node, ast.Assign) and _is_literal(node.value):
+            continue
+        problems.append("module-level executable statement is not allowed")
+        break
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".", 1)[0]
+                if root in FORBIDDEN_IMPORTS:
+                    problems.append(f"forbidden import: {root}")
+        elif isinstance(node, ast.ImportFrom):
+            root = (node.module or "").split(".", 1)[0]
+            if root in FORBIDDEN_IMPORTS:
+                problems.append(f"forbidden import: {root}")
+        elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
+            problems.append(f"forbidden operation: {node.id}")
+        elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
+            problems.append(f"forbidden system operation: {node.attr}")
+    return sorted(set(problems))
+
+
+def _safe_placeholder(task: dict[str, Any], reason: str) -> str:
+    return (
+        '"""Safe placeholder; generated source did not pass Forge checks."""\n'
+        f"TASK_ID = {task['id']}\n"
+        f"PHASE = {json.dumps(task['phase'])}\n"
+        f"REVIEW_REASON = {json.dumps(str(reason)[:240])}\n\n"
+        "def run(context: dict) -> dict:\n"
+        "    \"\"\"Implement this task after reviewing its acceptance contract.\"\"\"\n"
+        "    return {\"status\": \"not_implemented\", \"task_id\": TASK_ID, "
+        "\"phase\": PHASE, \"review_reason\": REVIEW_REASON}\n"
+    )
+
+
+def _repair_batch_with_gemini(invalid: list[dict[str, Any]], provider: dict[str, str],
+                              provider_counts: dict[str, int]) -> dict[int, str]:
+    if not invalid:
+        return {}
+    items = [
+        {
+            "id": item["task"]["id"],
+            "filename": item["task"]["file"],
+            "errors": item["errors"],
+            "code": item["code"][:7000],
+        }
+        for item in invalid[:10]
+    ]
+    prompt = (
+        "Repair these Python modules so they pass the listed compile and contract errors. "
+        "Return JSON only: {\"files\":[{\"id\":123,\"code\":\"complete corrected Python source\"}]}. "
+        "Each must define exactly def run(context: dict) -> dict. No file, network, shell, or dynamic "
+        "execution operations; no top-level side effects. Preserve the original task intent. Return every id.\n\n"
+        + json.dumps(items, ensure_ascii=False)
+    )
+    payload = _extract_json(_call_provider(provider, prompt, max_tokens=7000))
+    rows = payload.get("files")
+    if not isinstance(rows, list):
+        raise ValueError("Gemini repair response has no files array.")
+    result: dict[int, str] = {}
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("code"), str):
+            try:
+                result[int(row.get("id", row.get("task_id")))] = row["code"].strip()
+            except (TypeError, ValueError):
+                continue
+    with JOB_LOCK:
+        provider_counts[provider["name"]] = provider_counts.get(provider["name"], 0) + 1
+    return result
+
+
+def _update_job(job_id: str, **changes: Any) -> None:
+    with JOB_LOCK:
+        state = JOBS.get(job_id)
+        if state is None:
+            return
+        state.update(changes)
+        state["updated_at"] = int(time.time())
+        directory = Path(state["job_dir"])
+        directory.mkdir(parents=True, exist_ok=True)
+        temporary = directory / "status.json.tmp"
+        try:
+            temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporary.replace(directory / "status.json")
+        except OSError:
+            pass
+
+
+def _source_hashes_unchanged(base_dir: Path, inventory: dict[str, Any]) -> bool:
+    for relative, expected in inventory["hashes"].items():
+        try:
+            text = (base_dir / relative).read_text(encoding="utf-8", errors="replace")
+            current = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        except OSError:
+            return False
+        if current != expected:
+            return False
+    return True
+
+
+def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
+               code_by_id: dict[int, str], results: list[dict[str, Any]],
+               inventory: dict[str, Any], planner_provider: str,
+               provider_counts: dict[str, int]) -> Path:
+    package = job_dir / "package"
+    parts_dir = package / "parts"
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    for task in tasks:
+        (parts_dir / task["file"]).write_text(code_by_id[task["id"]], encoding="utf-8")
+    (parts_dir / "__init__.py").write_text('"""Anjay Forge generated task modules."""\n', encoding="utf-8")
+
+    manifest_tasks = []
+    for task, result in zip(tasks, results):
+        row = dict(task)
+        row.update(result)
+        row["requires"] = [f"part_{value:03d}" for value in task["requires"]]
+        manifest_tasks.append(row)
+    manifest = {
+        "name": "Anjay Forge 500",
+        "request": request_text,
+        "task_count": TASK_COUNT,
+        "phase_count": PHASE_COUNT,
+        "tasks_per_phase": TASKS_PER_PHASE,
+        "planner_provider": planner_provider,
+        "provider_counts": provider_counts,
+        "tasks": manifest_tasks,
+    }
+    (package / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    inventory_public = {
+        "root_label": inventory["root_label"],
+        "file_count": inventory["file_count"],
+        "files": inventory["files"],
+    }
+    (package / "source_inventory.json").write_text(
+        json.dumps(inventory_public, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    compile_report = {
+        "total_parts": TASK_COUNT,
+        "syntax_compiled": sum(1 for item in results if item["syntax_compiled"]),
+        "contract_passed": sum(1 for item in results if item["contract_passed"]),
+        "gemini_repaired": sum(1 for item in results if item["gemini_repaired"]),
+        "safe_placeholders": sum(1 for item in results if item["placeholder"]),
+        "review_required": sum(1 for item in results if item["review_required"]),
+        "parts": results,
+        "note": "Static compile and AST checks only. No generated module was executed on the server.",
+    }
+    (package / "compile_report.json").write_text(
+        json.dumps(compile_report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    phase_rows = []
+    for phase_num in range(1, PHASE_COUNT + 1):
+        group = tasks[(phase_num - 1) * TASKS_PER_PHASE: phase_num * TASKS_PER_PHASE]
+        phase_rows.append(
+            f"{phase_num}. **{group[0]['phase']}** — {group[0]['phase_goal']} "
+            f"(parts {group[0]['id']:03d}–{group[-1]['id']:03d})"
+        )
+    ladder = (
+        "# Dependency ladder\n\n"
+        "Each phase contains 25 modules. Every module after Phase 1 receives the matching role "
+        "from the previous phase plus that phase's first contract module as prerequisites. "
+        "The optional runner supplies prerequisite results in context['dependency_results'].\n\n"
+        + "\n".join(phase_rows)
+    )
+    (package / "COMPATIBILITY_LADDER.md").write_text(ladder + "\n", encoding="utf-8")
+    provider_names = ", ".join(provider_counts.keys()) or "none recorded"
+    readme = (
+        "# Anjay Forge 500 package\n\n"
+        "This archive contains exactly 500 numbered Python task modules in parts/.\n\n"
+        "Also included: manifest.json, source_inventory.json, COMPATIBILITY_LADDER.md, "
+        "compile_report.json, and run_all.py.\n\n"
+        "Forge reads existing Python source and records public symbols, imports, and SHA-256 hashes. "
+        "It writes only into this new package and never edits original source programs.\n\n"
+        f"Providers recorded for this job: {provider_names}. Only providers with configured API keys participate. "
+        "Provider assignment rotates across Gemini, Groq, OpenRouter, and Meta AI. Gemini repairs failed parts when configured.\n\n"
+        f"Request: {request_text[:6000]}\n\n"
+        "Validation uses Python compile() and AST checks. Model-generated modules are not executed on the server. "
+        "Review every file before running the optional runner."
+    )
+    (package / "README.md").write_text(readme, encoding="utf-8")
+
+    runner = '''"""Review-first sequential runner. Inspect generated code before running."""
+import importlib
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+MANIFEST = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+
+def main():
+    results = {}
+    for task in MANIFEST["tasks"]:
+        part_name = task["file"][:-3]
+        module = importlib.import_module("parts." + part_name)
+        missing = [name for name in task["requires"] if name not in results]
+        if missing:
+            raise RuntimeError(f"Missing prerequisites for {part_name}: {missing}")
+        dependency_results = {name: results[name] for name in task["requires"]}
+        context = {
+            "task_id": task["id"],
+            "task": task,
+            "request": MANIFEST.get("request", ""),
+            "results": results,
+            "dependency_results": dependency_results,
+        }
+        value = module.run(context)
+        if not isinstance(value, dict):
+            raise TypeError(f"{part_name}.run(context) must return a dictionary")
+        results[part_name] = value
+        print(f"[{task['id']:03d}/500] {task['phase']} :: {task['role']} -> {value.get('status', 'completed')}")
+    output = ROOT / "run_results.json"
+    output.write_text(json.dumps(results, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    print(f"Results written to {output}")
+
+if __name__ == "__main__":
+    main()
+'''
+    (package / "run_all.py").write_text(runner, encoding="utf-8")
+    archive_path = job_dir / "anjay_forge_500.zip"
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for item in sorted(package.rglob("*")):
+            if item.is_file():
+                archive.write(item, item.relative_to(package).as_posix())
+    return archive_path
+
+
+def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
+    job_dir = Path(JOBS[job_id]["job_dir"])
+    root = Path(base_dir).resolve()
+    try:
+        providers = configured_providers()
+        if not providers:
+            raise RuntimeError("No coding provider is configured in Render Environment.")
+        provider_counts: dict[str, int] = {}
+        _update_job(
+            job_id, status="running", stage="Reading existing programs",
+            message="Reading and AST-inspecting existing Python programs; original files remain read-only.",
+            provider_counts=provider_counts,
+        )
+        inventory = inspect_existing_programs(root)
+        phases, planner_provider = _phase_plan(request_text, inventory, providers, provider_counts)
+        tasks = _make_tasks(request_text, phases)
+        batches = [tasks[index:index + BATCH_SIZE] for index in range(0, TASK_COUNT, BATCH_SIZE)]
+        _update_job(
+            job_id, stage="Generating 500 parts",
+            message=f"Planning complete. Routing {len(batches)} batches across {len(providers)} configured provider(s).",
+            source_files_read=inventory["file_count"],
+            planner_provider=planner_provider,
+            configured_providers=[item["name"] for item in providers],
+            total_tasks=TASK_COUNT,
+            total_batches=len(batches),
+            provider_counts=provider_counts,
+        )
+
+        generated: dict[int, str] = {}
+        provider_for_task: dict[int, str] = {}
+        warnings: list[str] = []
+        completed = 0
+        workers = min(3, len(providers), len(batches))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            futures = {
+                pool.submit(
+                    _generate_batch, index, batch, request_text,
+                    inventory, providers, provider_counts
+                ): (index, batch)
+                for index, batch in enumerate(batches)
+            }
+            for future in concurrent.futures.as_completed(futures):
+                index, batch = futures[future]
+                try:
+                    values, used_provider, errors = future.result()
+                    generated.update(values)
+                    for task in batch:
+                        if task["id"] in values:
+                            provider_for_task[task["id"]] = used_provider
+                    if errors:
+                        warnings.extend(errors[:3])
+                except Exception as exc:
+                    warnings.append(f"Batch {index + 1}: {type(exc).__name__}: {str(exc)[:220]}")
+                completed += len(batch)
+                _update_job(
+                    job_id, completed_tasks=completed,
+                    stage="Generating 500 parts",
+                    message=f"Generated responses for {completed}/500 task slots. Checking each part next.",
+                    provider_counts=provider_counts,
+                    batches_completed=(completed + BATCH_SIZE - 1) // BATCH_SIZE,
+                )
+
+        invalid: list[dict[str, Any]] = []
+        for task in tasks:
+            code = generated.get(task["id"], "")
+            errors = _validate_generated_code(code, task["file"])
+            if errors:
+                invalid.append({
+                    "task": task, "code": code,
+                    "errors": errors if code else ["provider did not return this task module"],
+                })
+
+        repaired: set[int] = set()
+        gemini = next((provider for provider in providers if provider["kind"] == "gemini"), None)
+        if invalid and gemini:
+            _update_job(
+                job_id, stage="Gemini debugging",
+                message=f"Gemini is reviewing {len(invalid)} part(s) that failed compiler or contract checks.",
+                invalid_parts=len(invalid),
+            )
+            for index in range(0, len(invalid), 10):
+                group = invalid[index:index + 10]
+                try:
+                    fixes = _repair_batch_with_gemini(group, gemini, provider_counts)
+                    for item in group:
+                        task_id = item["task"]["id"]
+                        fixed = fixes.get(task_id)
+                        if fixed and not _validate_generated_code(fixed, item["task"]["file"]):
+                            generated[task_id] = fixed
+                            repaired.add(task_id)
+                except Exception as exc:
+                    warnings.append(f"Gemini repair batch: {type(exc).__name__}: {str(exc)[:200]}")
+
+        results: list[dict[str, Any]] = []
+        code_by_id: dict[int, str] = {}
+        invalid_ids = {item["task"]["id"]: item for item in invalid}
+        for task in tasks:
+            task_id = task["id"]
+            code = generated.get(task_id, "")
+            errors = _validate_generated_code(code, task["file"])
+            placeholder = bool(errors)
+            if placeholder:
+                code = _safe_placeholder(task, "; ".join(errors))
+            code_by_id[task_id] = code
+            results.append({
+                "id": task_id,
+                "file": task["file"],
+                "provider": provider_for_task.get(task_id, "safe placeholder"),
+                "syntax_compiled": not bool(_validate_generated_code(code, task["file"])),
+                "contract_passed": not bool(_validate_generated_code(code, task["file"])),
+                "gemini_repaired": task_id in repaired,
+                "placeholder": placeholder,
+                "review_required": placeholder,
+                "errors_before_repair": invalid_ids.get(task_id, {}).get("errors", []),
+                "requires": task["requires"],
+            })
+
+        _update_job(
+            job_id, stage="Building ZIP archive",
+            message="Final compiler and interface checks complete. Packaging the 500 modules.",
+            syntax_compiled=sum(1 for item in results if item["syntax_compiled"]),
+            gemini_repaired=len(repaired),
+            safe_placeholders=sum(1 for item in results if item["placeholder"]),
+            provider_counts=provider_counts,
+        )
+        archive_path = _build_zip(
+            job_dir, request_text, tasks, code_by_id, results,
+            inventory, planner_provider, provider_counts,
+        )
+        unchanged = _source_hashes_unchanged(root, inventory)
+        _update_job(
+            job_id, status="completed", stage="Complete",
+            message="500-part archive created. Existing project source hashes are unchanged."
+                     if unchanged else "Archive created; one or more source hashes changed during the job.",
+            completed_tasks=TASK_COUNT,
+            archive_name=archive_path.name,
+            archive_bytes=archive_path.stat().st_size,
+            archive_path=str(archive_path),
+            source_files_unchanged=unchanged,
+            source_files_read=inventory["file_count"],
+            planner_provider=planner_provider,
+            provider_counts=provider_counts,
+            generation_warnings=warnings[:40],
+            finished_at=int(time.time()),
+        )
+    except Exception as exc:
+        _update_job(
+            job_id, status="failed", stage="Failed",
+            message=f"{type(exc).__name__}: {str(exc)[:900]}",
+            finished_at=int(time.time()),
+        )
+
+
+def start_build(request_text: str, base_dir: str | Path, jobs_root: str | Path) -> dict[str, Any]:
+    request_text = str(request_text or "").strip()
+    if len(request_text) < 8:
+        raise ValueError("Describe the project in at least 8 characters.")
+    if len(request_text) > 6000:
+        raise ValueError("The project request cannot exceed 6,000 characters.")
+    providers = configured_providers()
+    if not providers:
+        raise RuntimeError(
+            "No coding provider is configured. Add at least one of GEMINI_API_KEY, "
+            "GROQ_API_KEY, OPENROUTER_API_KEY, or META_API_KEY."
+        )
+    with JOB_LOCK:
+        active = sum(1 for item in JOBS.values() if item.get("status") in {"queued", "running"})
+        if active >= 1:
+            raise RuntimeError("An Anjay Forge job is already running. Wait for it to finish before starting another.")
+    root = Path(jobs_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    job_id = uuid.uuid4().hex
+    job_dir = root / job_id
+    job_dir.mkdir(parents=True, exist_ok=False)
+    state = {
+        "job_id": job_id,
+        "status": "queued",
+        "stage": "Queued",
+        "message": "Waiting for the Forge worker.",
+        "task_count": TASK_COUNT,
+        "total_tasks": TASK_COUNT,
+        "completed_tasks": 0,
+        "total_batches": TASK_COUNT // BATCH_SIZE,
+        "batches_completed": 0,
+        "configured_providers": [item["name"] for item in providers],
+        "provider_counts": {},
+        "created_at": int(time.time()),
+        "updated_at": int(time.time()),
+        "job_dir": str(job_dir),
+    }
+    with JOB_LOCK:
+        JOBS[job_id] = state
+    worker = threading.Thread(
+        target=_run_job, args=(job_id, request_text, str(Path(base_dir).resolve())),
+        name=f"anjay-forge-{job_id[:8]}", daemon=True,
+    )
+    worker.start()
+    return {
+        "job_id": job_id,
+        "status": "queued",
+        "task_count": TASK_COUNT,
+        "status_url": f"/api/forge/jobs/{job_id}",
+        "download_url": f"/api/forge/download/{job_id}",
+        "configured_providers": [item["name"] for item in providers],
+    }
+
+
+def get_job_status(job_id: str, jobs_root: str | Path) -> dict[str, Any]:
+    if not re.fullmatch(r"[0-9a-f]{32}", str(job_id)):
+        raise ValueError("Invalid Forge job ID.")
+    with JOB_LOCK:
+        state = JOBS.get(job_id)
+        if state:
+            return {key: value for key, value in state.items() if key not in {"job_dir", "archive_path"}}
+    status_path = Path(jobs_root).resolve() / job_id / "status.json"
+    if not status_path.is_file():
+        raise FileNotFoundError("Forge job not found. Render storage may have restarted.")
+    data = json.loads(status_path.read_text(encoding="utf-8"))
+    return {key: value for key, value in data.items() if key not in {"job_dir", "archive_path"}}
+
+
+def get_download_path(job_id: str, jobs_root: str | Path) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{32}", str(job_id)):
+        raise ValueError("Invalid Forge job ID.")
+    root = Path(jobs_root).resolve()
+    job_dir = (root / job_id).resolve()
+    archive_path = (job_dir / "anjay_forge_500.zip").resolve()
+    if archive_path.parent != job_dir or not archive_path.is_file():
+        raise FileNotFoundError("Forge archive is not ready or has expired after a Render restart.")
+    return archive_path
