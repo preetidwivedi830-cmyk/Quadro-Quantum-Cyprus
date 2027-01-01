@@ -364,6 +364,14 @@ pre{
   font-size:12px;
 }
 label{display:block}
+.forge-intro{color:#aebbd6;max-width:900px}
+.forge-panel{display:grid;gap:14px}
+#forge-prompt{width:100%;min-height:180px;resize:vertical;line-height:1.55}
+#forge-progress{width:100%;height:12px;accent-color:#55f2ff}
+#forge-report{white-space:pre-wrap;overflow:auto;max-height:430px;padding:14px}
+.forge-download{display:inline-block;margin-top:12px;color:#55f2ff;text-decoration:underline;font-weight:700}
+.forge-metrics{display:flex;flex-wrap:wrap;gap:9px}
+.forge-metric{border:1px solid var(--line);border-radius:10px;padding:8px 11px;color:#c8d6f5;font-size:12px;background:rgba(5,10,25,.65)}
 
 /* MOBILE */
 @media(max-width:850px){
@@ -426,6 +434,7 @@ label{display:block}
   <nav class="nav">
     <button class="active" data-page="overview">Overview</button>
     <button data-page="chat">AI Workspace</button>
+    <button data-page="forge">AI Forge</button>
     <button data-page="gallery">Media Lab</button>
     <button data-page="stockfish">Stockfish</button>
     <button data-page="sm19">SM19 Lab</button>
@@ -514,6 +523,41 @@ label{display:block}
       </form>
     </div>
   </section>
+
+  <section class="section" id="forge">
+    <div class="eyebrow">MULTI-AGENT DEVELOPMENT / FORGE 500</div>
+    <h1 style="font-size:44px">AI Forge</h1>
+    <p class="lead forge-intro">Describe a program or system. Anjay reads the existing Python programs and their public interfaces, decomposes your request into 500 ordered tasks, and assigns batches across every configured coding provider. Gemini checks and repairs failed parts. Original Anjay and SM source files remain read-only.</p>
+
+    <div class="panel forge-panel">
+      <div class="panelhead">
+        <h2>500-part project request</h2>
+        <span class="muted">NEW FILES ONLY · ZIP OUTPUT</span>
+      </div>
+      <label for="forge-prompt" class="muted">Describe exactly what the new system must do</label>
+      <textarea id="forge-prompt" rows="8" minlength="8" maxlength="6000" placeholder="Example: Build a modular research workspace that connects to my existing Anjay SM1–SM20 programs through adapters, preserves their interfaces, validates inputs, and provides a web API..."></textarea>
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <button id="forge-run" class="primary" type="button">Decompose into 500 tasks and build ZIP</button>
+        <span id="forge-provider-count" class="muted">Checking available AI providers…</span>
+      </div>
+      <div class="panel" style="margin:0">
+        <div class="panelhead">
+          <h2>Provider pool</h2>
+          <span class="muted">Only configured providers are used</span>
+        </div>
+        <div class="provider-list" id="forge-providers">
+          <span class="muted">Checking provider keys…</span>
+        </div>
+      </div>
+      <div id="forge-status" class="muted">Ready. A Forge job runs in the background and reports its progress here.</div>
+      <progress id="forge-progress" max="500" value="0"></progress>
+      <div class="forge-metrics" id="forge-metrics"></div>
+      <a id="forge-download" class="forge-download" href="#" hidden>Download the 500-part ZIP</a>
+      <pre id="forge-report">The archive will include 500 Python parts, the dependency ladder, source inventory, compiler report, and a review-first runner.</pre>
+    </div>
+    <div class="footer">Safety: the hosted compiler performs Python syntax and AST checks only. It does not execute AI-generated code. Review the ZIP before running its modules. Render's local job storage may reset after a service restart.</div>
+  </section>
+
 <section class="section" id="stockfish">
   <div class="eyebrow">CHESS ENGINE / STOCKFISH 19</div>
   <h1 style="font-size:44px">Stockfish Mode</h1>
@@ -857,6 +901,112 @@ async function loadHealth(){
   }
 }
 loadHealth();
+
+async function loadForgeProviders(){
+  const box=$('#forge-providers');
+  const count=$('#forge-provider-count');
+  try{
+    const response=await fetch('/api/forge/status');
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.detail||'Provider status unavailable');
+    const ready=new Set((data.providers||[]).map(item=>item.name));
+    const all=['Gemini','Groq','OpenRouter','Meta AI'];
+    box.replaceChildren();
+    all.forEach(name=>{
+      const chip=document.createElement('span');
+      chip.className='provider-pill'+(ready.has(name)?' ready':'');
+      chip.textContent=name+': '+(ready.has(name)?'configured':'not configured');
+      box.appendChild(chip);
+    });
+    count.textContent=(data.configured_count||0)+' provider(s) ready · 500 task modules per build';
+  }catch(error){
+    box.textContent='Provider status unavailable: '+error.message;
+    count.textContent='Could not verify provider availability';
+  }
+}
+loadForgeProviders();
+
+function forgeShowJob(job){
+  const done=Number(job.completed_tasks||0);
+  $('#forge-progress').value=Math.min(500,done);
+  $('#forge-status').textContent=(job.stage||job.status)+' · '+done+'/500 parts · '+(job.message||'');
+  const metrics=[
+    ['Tasks',done+'/500'],
+    ['Batches',(job.batches_completed||0)+'/'+(job.total_batches||50)],
+    ['Compiled',String(job.syntax_compiled||0)],
+    ['Gemini repairs',String(job.gemini_repaired||0)],
+    ['Safe placeholders',String(job.safe_placeholders||0)]
+  ];
+  const box=$('#forge-metrics');
+  box.replaceChildren();
+  metrics.forEach(([label,value])=>{
+    const item=document.createElement('span');
+    item.className='forge-metric';
+    item.textContent=label+': '+value;
+    box.appendChild(item);
+  });
+  $('#forge-report').textContent=JSON.stringify({
+    status:job.status,
+    stage:job.stage,
+    configured_providers:job.configured_providers,
+    provider_counts:job.provider_counts,
+    source_files_read:job.source_files_read,
+    planner_provider:job.planner_provider,
+    source_files_unchanged:job.source_files_unchanged,
+    generation_warnings:job.generation_warnings
+  },null,2);
+}
+
+async function watchForgeJob(jobId){
+  for(let attempt=0;attempt<1200;attempt++){
+    await new Promise(resolve=>setTimeout(resolve,3000));
+    const response=await fetch('/api/forge/jobs/'+encodeURIComponent(jobId));
+    const job=await response.json();
+    if(!response.ok)throw new Error(job.detail||'Could not read Forge job status');
+    forgeShowJob(job);
+    if(job.status==='completed'){
+      const link=$('#forge-download');
+      link.href='/api/forge/download/'+encodeURIComponent(jobId);
+      link.hidden=false;
+      $('#forge-status').textContent='Complete · 500-part ZIP is ready';
+      return;
+    }
+    if(job.status==='failed')throw new Error(job.message||'Forge job failed');
+  }
+  throw new Error('This screen stopped polling. The job may still be running; reload and check the job status with the administrator.');
+}
+
+$('#forge-run').addEventListener('click',async()=>{
+  const button=$('#forge-run');
+  const prompt=$('#forge-prompt').value.trim();
+  if(prompt.length<8){
+    $('#forge-status').textContent='Please describe the requested system in at least 8 characters.';
+    return;
+  }
+  button.disabled=true;
+  $('#forge-download').hidden=true;
+  $('#forge-progress').value=0;
+  $('#forge-metrics').replaceChildren();
+  $('#forge-status').textContent='Submitting the 500-task build request…';
+  $('#forge-report').textContent='Reading existing source programs and checking provider availability…';
+  try{
+    const response=await fetch('/api/forge/build',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({prompt})
+    });
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.detail||'Could not start Forge');
+    $('#forge-report').textContent=JSON.stringify(data,null,2);
+    $('#forge-status').textContent='Forge job queued · '+data.task_count+' parts';
+    await watchForgeJob(data.job_id);
+  }catch(error){
+    $('#forge-status').textContent='AI Forge error: '+error.message;
+  }finally{
+    button.disabled=false;
+  }
+});
+
 function typeChatMessage(element, message) {
   element.textContent = '';
   let index = 0;
