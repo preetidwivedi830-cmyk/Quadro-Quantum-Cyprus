@@ -31,6 +31,8 @@ if str(BASE_DIR) not in sys.path:
 
 MEDIA_DIR = BASE_DIR / "media_output"
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+FORGE_JOBS_DIR = MEDIA_DIR / "anjay_forge_jobs"
+FORGE_JOBS_DIR.mkdir(parents=True, exist_ok=True)
 MEMORY_SESSIONS_DIR = BASE_DIR / "runtime_sessions"
 MEMORY_SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
 MEMORY_ENGINE_SOURCE = BASE_DIR / "memory_engine.py"
@@ -82,6 +84,7 @@ RATE_LIMITS = {
     "/api/sm19/compute": (60, 60),
     "/api/sm/execute": (40, 60),
     "/api/sm19/nbody": (1, 60),
+    "/api/forge/build": (1, 600),
 }
 
 SCIENTIFIC_KEYWORDS = (
@@ -104,6 +107,9 @@ class ChatRequest(BaseModel):
 
 class CodeRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=12000)
+
+class ForgeBuildRequest(BaseModel):
+    prompt: str = Field(min_length=8, max_length=6000)
 
 class MediaRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=2000)
@@ -606,6 +612,46 @@ def code(body: CodeRequest, x_anjay_session: Optional[str] = Header(default=None
     generated, provider = generate_code_with_original_fallback(prompt)
     _remember_exchange(session_id, body.prompt, generated)
     return {"reply": generated, "route": f"Code generation / {provider}", "session_id": session_id}
+
+@app.get("/api/forge/status")
+def forge_status():
+    """Show which Anjay coding providers can participate in Forge."""
+    forge = importlib.import_module("anjay_forge")
+    return forge.provider_status()
+
+@app.post("/api/forge/build")
+def forge_build(body: ForgeBuildRequest):
+    """Queue a 500-part additive code-generation job."""
+    forge = importlib.import_module("anjay_forge")
+    try:
+        return forge.start_build(body.prompt, BASE_DIR, FORGE_JOBS_DIR)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except RuntimeError as exc:
+        message = str(exc)
+        code = 429 if "already running" in message.lower() else 503
+        raise HTTPException(code, message)
+
+@app.get("/api/forge/jobs/{job_id}")
+def forge_job_status(job_id: str):
+    forge = importlib.import_module("anjay_forge")
+    try:
+        return forge.get_job_status(job_id, FORGE_JOBS_DIR)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc))
+
+@app.get("/api/forge/download/{job_id}")
+def forge_download(job_id: str):
+    forge = importlib.import_module("anjay_forge")
+    try:
+        archive = forge.get_download_path(job_id, FORGE_JOBS_DIR)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc))
+    return FileResponse(archive, media_type="application/zip", filename="anjay_forge_500.zip")
 
 @app.get("/api/sm/status")
 def sm_status():
