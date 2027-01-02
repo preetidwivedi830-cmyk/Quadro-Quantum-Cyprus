@@ -527,7 +527,7 @@ label{display:block}
   <section class="section" id="forge">
     <div class="eyebrow">MULTI-AGENT DEVELOPMENT / FORGE 500</div>
     <h1 style="font-size:44px">AI Forge</h1>
-    <p class="lead forge-intro">Describe a program or system. Anjay reads the existing Python programs and their public interfaces, decomposes your request into 500 ordered tasks, and assigns batches across every configured coding provider. Gemini checks and repairs failed parts when Gemini is configured. Original Anjay and SM source files remain read-only.</p>
+    <p class="lead forge-intro">Describe a program or system. Anjay inspects existing Python interfaces, decomposes the request into 500 tasks, and routes code generation across configured providers. Forge compiles and statically checks every module, runs its entry point in a constrained worker, captures output and tracebacks, then asks Gemini to repair compiler or runtime failures and reruns the checks. Original Anjay and SM source files remain read-only.</p>
 
     <div class="panel forge-panel">
       <div class="panelhead">
@@ -537,7 +537,7 @@ label{display:block}
       <label for="forge-prompt" class="muted">Describe exactly what the new system must do</label>
       <textarea id="forge-prompt" rows="8" minlength="8" maxlength="6000" placeholder="Example: Build a modular research workspace that connects to my existing Anjay SM1–SM20 programs through adapters, preserves their interfaces, validates inputs, and provides a web API..."></textarea>
       <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-        <button id="forge-run" class="primary" type="button">Decompose into 500 tasks and build ZIP</button>
+        <button id="forge-run" class="primary" type="button">Build, compile, run & repair 500 parts</button>
         <span id="forge-provider-count" class="muted">Checking available AI providers…</span>
       </div>
       <div class="panel" style="margin:0">
@@ -553,9 +553,9 @@ label{display:block}
       <progress id="forge-progress" max="500" value="0"></progress>
       <div class="forge-metrics" id="forge-metrics"></div>
       <a id="forge-download" class="forge-download" href="#" hidden>Download the 500-part ZIP</a>
-      <pre id="forge-report">The archive will include 500 Python parts, the dependency ladder, source inventory, compiler report, and a review-first runner.</pre>
+      <pre id="forge-report">The archive will include 500 Python parts, dependency ladder, source inventory, compiler report, runtime output, tracebacks and Gemini repair history.</pre>
     </div>
-    <div class="footer">Safety: the hosted compiler performs Python syntax and AST checks only. It does not execute AI-generated code. Review the ZIP before running its modules. Render's local job storage may reset after a service restart.</div>
+    <div class="footer">Execution: Forge uses a restricted child interpreter, reduced builtins, an import allowlist, per-task timeout and resource limits. This is defense-in-depth, not a hardened container boundary. Runtime checks are smoke tests, not proof of correctness. Render local job storage may reset after a service restart.</div>
   </section>
 
 <section class="section" id="stockfish">
@@ -934,8 +934,11 @@ function forgeShowJob(job){
     ['Tasks',done+'/500'],
     ['Batches',(job.batches_completed||0)+'/'+(job.total_batches||50)],
     ['Compiled',String(job.syntax_compiled||0)],
+    ['Runtime passed',String(job.runtime_passed||(job.runtime_summary&&job.runtime_summary.passed)||0)],
+    ['Runtime failed',String(job.runtime_failed||(job.runtime_summary&&job.runtime_summary.failed)||0)],
     ['Gemini repairs',String(job.gemini_repaired||0)],
-    ['Safe placeholders',String(job.safe_placeholders||0)]
+    ['Repair rounds',String(job.repair_rounds||0)],
+    ['Placeholders',String(job.safe_placeholders||0)]
   ];
   const box=$('#forge-metrics');
   box.replaceChildren();
@@ -953,6 +956,10 @@ function forgeShowJob(job){
     source_files_read:job.source_files_read,
     planner_provider:job.planner_provider,
     source_files_unchanged:job.source_files_unchanged,
+    runtime_summary:job.runtime_summary,
+    runtime_failures:job.runtime_failures,
+    repair_rounds:job.repair_rounds,
+    safe_placeholders:job.safe_placeholders,
     generation_warnings:job.generation_warnings
   },null,2);
 }
@@ -968,7 +975,8 @@ async function watchForgeJob(jobId){
       const link=$('#forge-download');
       link.href='/api/forge/download/'+encodeURIComponent(jobId);
       link.hidden=false;
-      $('#forge-status').textContent='Complete · 500-part ZIP is ready';
+      const summary=job.runtime_summary||{};
+      $('#forge-status').textContent='Complete · ZIP ready · runtime '+(summary.passed||0)+' passed, '+(summary.failed||0)+' failed, '+(summary.not_implemented||0)+' not implemented. Review the report.';
       return;
     }
     if(job.status==='failed')throw new Error(job.message||'Forge job failed');
