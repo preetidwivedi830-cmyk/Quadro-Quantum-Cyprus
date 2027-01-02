@@ -770,11 +770,11 @@ def safe_import(name, globals=None, locals=None, fromlist=(), level=0):
 SAFE_BUILTINS = {
     name: getattr(builtins, name)
     for name in (
-        "abs", "all", "any", "bool", "dict", "enumerate", "filter",
+        "abs", "all", "any", "bool", "callable", "dict", "enumerate", "filter",
         "float", "int", "isinstance", "issubclass", "iter", "len",
         "list", "map", "max", "min", "next", "print", "range",
         "repr", "reversed", "round", "set", "slice", "sorted",
-        "str", "sum", "tuple", "zip", "Exception", "ArithmeticError",
+        "str", "sum", "tuple", "zip", "format", "Exception", "ArithmeticError",
         "AssertionError", "AttributeError", "IndexError", "KeyError",
         "LookupError", "NotImplementedError", "RuntimeError",
         "StopIteration", "TypeError", "ValueError", "ZeroDivisionError",
@@ -1022,7 +1022,6 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                             if fixed and not _validate_generated_code(fixed, item["task"]["file"]):
                                 generated[task_id] = fixed
                                 repaired.add(task_id)
-                                static_invalid.pop(task_id, None)
                     except Exception as exc:
                         warnings.append(f"Gemini repair batch: {type(exc).__name__}: {str(exc)[:200]}")
                 repair_rounds += 1
@@ -1042,6 +1041,11 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                 repair_rounds=repair_rounds,
             )
             runtime_report = _execute_generated_package(job_dir, tasks, code_by_id, request_text)
+            if runtime_report.get("worker_error"):
+                warnings.append("Restricted runtime worker: " + str(runtime_report.get("worker_error"))[:500])
+                runtime_rows = {}
+                repair_candidates = []
+                break
             runtime_rows = {
                 int(row.get("id", 0)): row
                 for row in runtime_report.get("rows", [])
