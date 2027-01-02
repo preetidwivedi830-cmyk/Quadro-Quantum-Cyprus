@@ -1139,6 +1139,7 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                 "not_implemented": runtime_report.get("not_implemented", 0),
             },
             runtime_failures=[row for row in runtime_report.get("rows", []) if row.get("status") == "failed"][:20],
+            runtime_output_preview=[row for row in runtime_report.get("rows", []) if row.get("status") == "passed"][:20],
             repair_rounds=repair_rounds,
             generation_warnings=warnings[:40],
             finished_at=int(time.time()),
