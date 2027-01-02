@@ -560,20 +560,33 @@ label{display:block}
 
 <section class="section" id="stockfish">
   <div class="eyebrow">CHESS ENGINE / STOCKFISH 19</div>
-  <h1 style="font-size:44px">Stockfish Mode</h1>
-  <p class="lead">Play chess against Stockfish 19 Lite.</p>
+  <h1 style="font-size:44px">Chess Arena</h1>
+  <p class="lead">Play Stockfish 19 Lite at your own level.</p>
 
   <div class="panel">
     <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">
       <button id="sf-new" class="primary">New Game</button>
       <button id="sf-undo">Undo</button>
-      <select id="sf-side">
+        <select id="sf-mode" aria-label="Play mode">
+          <option value="beginner">Very easy</option>
+          <option value="easy">Easy</option>
+          <option value="medium" selected>Medium</option>
+          <option value="hard">Hard</option>
+          <option value="expert">Expert</option>
+          <option value="local">Two players · Local</option>
+        </select>
+        <select id="sf-side" aria-label="Your chess color">
         <option value="w">Play White</option>
         <option value="b">Play Black</option>
       </select>
     </div>
 
     <div id="sf-status" class="muted">Loading chess mode…</div>
+      <div id="sf-result" role="alert" hidden>
+        <strong id="sf-result-title"></strong>
+        <p id="sf-result-text"></p>
+        <button id="sf-change" class="primary">Choose play mode</button>
+      </div>
     <div id="sf-board"
       style="display:grid;grid-template-columns:repeat(8,minmax(0,1fr));max-width:480px;margin:16px auto;gap:2px">
     </div>
