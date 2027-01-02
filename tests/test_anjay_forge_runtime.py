@@ -60,6 +60,12 @@ class ForgeRuntimeTests(unittest.TestCase):
         self.assertEqual(report["failed"], 0)
         self.assertIn("dependency connected", report["rows"][1]["stdout"])
 
+    def test_safe_placeholder_is_valid_and_explicitly_unimplemented(self):
+        task = {"id": 9, "phase": "testing"}
+        source = anjay_forge._safe_placeholder(task, "provider did not return code")
+        self.assertEqual(anjay_forge._validate_generated_code(source, "part_009.py"), [])
+        self.assertIn('"status": "not_implemented"', source)
+
     def test_runtime_exception_is_reported(self):
         tasks = [
             {"id": 1, "file": "part_001.py", "requires": [], "phase": "test", "role": "failure"},
