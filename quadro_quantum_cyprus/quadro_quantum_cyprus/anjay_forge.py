@@ -46,7 +46,8 @@ FORBIDDEN_IMPORTS = {
 }
 FORBIDDEN_NAMES = {
     "eval", "exec", "open", "__import__", "input", "breakpoint",
-    "compile", "globals", "locals",
+    "compile", "globals", "locals", "getattr", "setattr", "hasattr", "vars", "dir",
+    "type", "object", "memoryview", "help",
 }
 FORBIDDEN_ATTRIBUTES = {"system", "popen", "Popen", "spawn", "fork", "execv"}
 
@@ -384,7 +385,7 @@ def _batch_prompt(request_text: str, tasks: list[dict[str, Any]],
         "def run(context: dict) -> dict. The function returns a dictionary and reads prerequisite outputs "
         "from context.get('dependency_results', {}). Keep module-level statements to imports, docstring, "
         "and literal constants only. No top-level code execution. No eval, exec, compile, open, subprocess, "
-        "sockets, shell commands, or network access. Imports are restricted to future, math, json, re, statistics, "
+        "sockets, shell commands, or network access. Imports are restricted to __future__, math, json, re, statistics, "
         "decimal, fractions, itertools, functools, operator, string, textwrap, random, and datetime. "
         "Use context-provided interface metadata rather than importing existing Anjay "
         "modules. Add small adapters; do not rewrite existing programs.\n\n"
@@ -615,7 +616,7 @@ def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
         "safe_placeholders": sum(1 for item in results if item["placeholder"]),
         "review_required": sum(1 for item in results if item["review_required"]),
         "parts": results,
-        "note": "Static compile and AST checks only. No generated module was executed on the server.",
+        "note": "Python compile, AST and restricted runtime smoke tests; see runtime_report.json.",
     }
     compile_report["runtime_passed"] = sum(1 for item in results if item.get("runtime_passed"))
     compile_report["runtime_failed"] = sum(1 for item in results if item.get("runtime_status") == "failed")
@@ -669,7 +670,21 @@ def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
             restricted_source.read_text(encoding="utf-8"), encoding="utf-8"
         )
     (package / "runtime_input.json").write_text(
-        json.dumps({"tasks": tasks, "request": request_text[:6000]}, ensure_ascii=False),
+        json.dumps({
+            "tasks": tasks,
+            "request": request_text[:6000],
+            "interfaces": [
+                {
+                    "path": item.get("path"),
+                    "module": item.get("module"),
+                    "public_functions": item.get("public_functions", []),
+                    "public_classes": item.get("public_classes", []),
+                    "imports": item.get("imports", []),
+                    "syntax": item.get("syntax"),
+                }
+                for item in inventory.get("files", [])[:250]
+            ],
+        }, ensure_ascii=False),
         encoding="utf-8",
     )
 
@@ -747,7 +762,8 @@ def _runtime_resource_limits() -> None:
 
 
 def _execute_generated_package(job_dir: Path, tasks: list[dict[str, Any]],
-                               code_by_id: dict[int, str], request_text: str) -> dict[str, Any]:
+                               code_by_id: dict[int, str], request_text: str,
+                               inventory: dict[str, Any]) -> dict[str, Any]:
     """Smoke-run task entry points in a constrained child interpreter.
 
     This is defense-in-depth, not an OS/container security boundary. Generated
@@ -762,9 +778,21 @@ def _execute_generated_package(job_dir: Path, tasks: list[dict[str, Any]],
         (parts_dir / task["file"]).write_text(code_by_id[task["id"]], encoding="utf-8")
 
     payload_path = runtime_dir / "runtime_input.json"
+    interface_rows = [
+        {
+            "path": item.get("path"),
+            "module": item.get("module"),
+            "public_functions": item.get("public_functions", []),
+            "public_classes": item.get("public_classes", []),
+            "imports": item.get("imports", []),
+            "syntax": item.get("syntax"),
+        }
+        for item in inventory.get("files", [])[:250]
+    ]
     payload_path.write_text(json.dumps({
         "tasks": tasks,
         "request": request_text[:6000],
+        "interfaces": interface_rows,
     }, ensure_ascii=False), encoding="utf-8")
 
     runner_path = runtime_dir / "restricted_runner.py"
@@ -855,7 +883,7 @@ def main():
                 "request": payload.get("request", ""),
                 "results": results,
                 "dependency_results": dependency_results,
-                "available_interfaces": {},
+                "available_interfaces": payload.get("interfaces", []),
             }
             signal.setitimer(signal.ITIMER_REAL, 1.5)
             try:
@@ -1064,7 +1092,7 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                 message=f"Executing {TASK_COUNT} generated entry points in a constrained child interpreter (repair round {repair_rounds}/2).",
                 repair_rounds=repair_rounds,
             )
-            runtime_report = _execute_generated_package(job_dir, tasks, code_by_id, request_text)
+            runtime_report = _execute_generated_package(job_dir, tasks, code_by_id, request_text, inventory)
             if runtime_report.get("worker_error"):
                 warnings.append("Restricted runtime worker: " + str(runtime_report.get("worker_error"))[:500])
                 runtime_rows = {}
