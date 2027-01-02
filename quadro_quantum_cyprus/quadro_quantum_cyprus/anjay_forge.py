@@ -620,6 +620,9 @@ def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
     }
     compile_report["runtime_passed"] = sum(1 for item in results if item.get("runtime_passed"))
     compile_report["runtime_failed"] = sum(1 for item in results if item.get("runtime_status") == "failed")
+    compile_report["runtime_not_implemented"] = sum(
+        1 for item in results if item.get("placeholder") or item.get("runtime_status") == "not_implemented"
+    )
     compile_report["repair_rounds"] = repair_rounds
     compile_report["note"] = (
         "Python compile and AST checks plus restricted runtime smoke tests. The runtime uses a child interpreter, "
@@ -652,7 +655,7 @@ def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
         "# Anjay Forge 500 package\n\n"
         "This archive contains exactly 500 numbered Python task modules in parts/.\n\n"
         "Also included: manifest.json, source_inventory.json, COMPATIBILITY_LADDER.md, "
-        "compile_report.json, runtime_report.json, and run_all.py.\n\n"
+        "compile_report.json, runtime_report.json, restricted_runner.py, runtime_input.json, and run_all.py.\n\n"
         "Forge reads existing Python source and records public symbols, imports, and SHA-256 hashes. "
         "It writes only into this new package and never edits original source programs.\n\n"
         f"Providers recorded for this job: {provider_names}. Only providers with configured API keys participate. "
@@ -1160,10 +1163,14 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
             repair_rounds=repair_rounds,
             safe_placeholders=sum(1 for item in results if item["placeholder"]),
             runtime_summary={
-                "total": runtime_report.get("total", TASK_COUNT),
-                "passed": runtime_report.get("passed", 0),
-                "failed": runtime_report.get("failed", TASK_COUNT),
-                "not_implemented": runtime_report.get("not_implemented", 0),
+                "total": TASK_COUNT,
+                "passed": sum(1 for item in results if item["runtime_passed"]),
+                "failed": sum(1 for item in results if item["runtime_status"] == "failed")
+                         or (TASK_COUNT if runtime_report.get("worker_error") else 0),
+                "not_implemented": sum(
+                    1 for item in results
+                    if item["placeholder"] or runtime_rows.get(item["id"], {}).get("not_implemented")
+                ),
             },
             provider_counts=provider_counts,
         )
@@ -1185,10 +1192,14 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
             planner_provider=planner_provider,
             provider_counts=provider_counts,
             runtime_summary={
-                "total": runtime_report.get("total", TASK_COUNT),
-                "passed": runtime_report.get("passed", 0),
-                "failed": runtime_report.get("failed", TASK_COUNT),
-                "not_implemented": runtime_report.get("not_implemented", 0),
+                "total": TASK_COUNT,
+                "passed": sum(1 for item in results if item["runtime_passed"]),
+                "failed": sum(1 for item in results if item["runtime_status"] == "failed")
+                         or (TASK_COUNT if runtime_report.get("worker_error") else 0),
+                "not_implemented": sum(
+                    1 for item in results
+                    if item["placeholder"] or runtime_rows.get(item["id"], {}).get("not_implemented")
+                ),
             },
             runtime_failures=[row for row in runtime_report.get("rows", []) if row.get("status") == "failed"][:20],
             runtime_output_preview=[row for row in runtime_report.get("rows", []) if row.get("status") == "passed"][:20],
