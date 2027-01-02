@@ -218,10 +218,36 @@ def _gemini_client():
 def gemini_reply(prompt: str) -> str:
     client = _gemini_client()
     try:
-        response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+        response = client.models.generate_content(model=os.getenv("GEMINI_CHAT_MODEL", "gemini-2.5-flash"), contents=prompt)
         return response.text or "Anjay returned an empty response."
-    except Exception as exc:
-        raise HTTPException(502, f"Anjay Gemini request failed: {type(exc).__name__}: {exc}")
+    except Exception:
+        raise HTTPException(502, "Gemini chat is temporarily unavailable.")
+
+
+def _groq_chat_reply(prompt: str) -> str:
+    from groq import Groq
+    client = Groq(api_key=os.environ["GROQ_API_KEY"].strip(), timeout=45, max_retries=1)
+    result = client.chat.completions.create(
+        model=os.getenv("GROQ_CHAT_MODEL", "openai/gpt-oss-120b"),
+        messages=[{"role": "user", "content": prompt}],
+        max_completion_tokens=4096,
+    )
+    answer = result.choices[0].message.content
+    if not answer or not answer.strip():
+        raise RuntimeError("Groq returned an empty response.")
+    return answer.strip()
+
+
+def general_chat_reply(prompt: str) -> tuple[str, str]:
+    """Use Groq reasoning chat when configured, with Gemini as fallback."""
+    if os.getenv("GROQ_API_KEY", "").strip():
+        try:
+            answer = _groq_chat_reply(prompt)
+            return answer, "Groq / " + os.getenv("GROQ_CHAT_MODEL", "openai/gpt-oss-120b")
+        except Exception:
+            # Provider exceptions can contain credentials or request data.
+            pass
+    return gemini_reply(prompt), "Gemini / " + os.getenv("GEMINI_CHAT_MODEL", "gemini-2.5-flash")
 
 
 def _code_generation_engines(prompt: str):
@@ -542,6 +568,10 @@ def health():
     return {
         "status": "online",
         "assistant": "Anjay AI",
+        "chat_model": {
+            "primary": os.getenv("GROQ_CHAT_MODEL", "openai/gpt-oss-120b") if os.getenv("GROQ_API_KEY", "").strip() else None,
+            "fallback": os.getenv("GEMINI_CHAT_MODEL", "gemini-2.5-flash"),
+        },
         "providers": {
             "gemini": bool(os.getenv("GEMINI_API_KEY")),
             "groq": bool(os.getenv("GROQ_API_KEY")),
@@ -599,7 +629,7 @@ def chat(body: ChatRequest, x_anjay_session: Optional[str] = Header(default=None
         if result:
             reply, route = result, "Wolfram Alpha"
         else:
-            reply, route = gemini_reply(full_prompt), "Gemini 2.5 Flash"
+            reply, route = general_chat_reply(full_prompt)
 
     _remember_exchange(session_id, prompt, reply)
     return {"reply": reply, "route": route, "session_id": session_id}
