@@ -28,6 +28,12 @@ def checks():
 
 
 class ForgeArchitectureTests(unittest.TestCase):
+    def test_groq_is_default_and_gemini_requires_opt_in(self):
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test", "GEMINI_API_KEY": "test"}, clear=True):
+            providers = forge.configured_providers()
+            self.assertEqual([p["name"] for p in providers], ["Groq"])
+            self.assertEqual(providers[0]["model"], "openai/gpt-oss-120b")
+
     def test_waves_order_dependencies_and_reject_invalid_graphs(self):
         waves = forge._dependency_waves([task(3, [2]), task(1), task(2, [1]), task(4)])
         self.assertEqual([[t["id"] for t in wave] for wave in waves], [[1, 4], [2], [3]])

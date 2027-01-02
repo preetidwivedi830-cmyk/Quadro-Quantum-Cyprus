@@ -239,7 +239,7 @@ def _groq_chat_reply(prompt: str) -> str:
 
 
 def general_chat_reply(prompt: str) -> tuple[str, str]:
-    """Use Groq reasoning chat when configured, with Gemini as fallback."""
+    """Use Groq reasoning chat, with optional Gemini fallback."""
     if os.getenv("GROQ_API_KEY", "").strip():
         try:
             answer = _groq_chat_reply(prompt)
@@ -247,7 +247,9 @@ def general_chat_reply(prompt: str) -> tuple[str, str]:
         except Exception:
             # Provider exceptions can contain credentials or request data.
             pass
-    return gemini_reply(prompt), "Gemini / " + os.getenv("GEMINI_CHAT_MODEL", "gemini-2.5-flash")
+    if os.getenv("ANJAY_ENABLE_GEMINI_FALLBACK", "").lower() in {"1", "true", "yes"}:
+        return gemini_reply(prompt), "Gemini / " + os.getenv("GEMINI_CHAT_MODEL", "gemini-2.5-flash")
+    raise HTTPException(503, "Groq chat is unavailable. Check the Groq key and model quota.")
 
 
 def _code_generation_engines(prompt: str):
@@ -260,7 +262,7 @@ def _code_generation_engines(prompt: str):
             from groq import Groq
             client = Groq(api_key=groq_key)
             result = client.chat.completions.create(
-                model="llama-3.3-70b-versatile",
+                model=os.getenv("GROQ_CODE_MODEL", os.getenv("GROQ_CHAT_MODEL", "openai/gpt-oss-120b")),
                 messages=[
                     {"role": "system", "content": "You are Anjay AI, an expert programmer. Generate complete runnable code only. Preserve requested functionality."},
                     {"role": "user", "content": f"Generate exactly what I ask. Return complete code only, no explanation or Markdown fences.\n\n{prompt}"},
@@ -285,7 +287,7 @@ def _code_generation_engines(prompt: str):
             return result.choices[0].message.content
         engines.append(("OpenRouter", run_openrouter))
 
-    if os.getenv("GEMINI_API_KEY", "").strip():
+    if os.getenv("ANJAY_ENABLE_GEMINI_FALLBACK", "").lower() in {"1", "true", "yes"} and os.getenv("GEMINI_API_KEY", "").strip():
         engines.append(("Gemini", lambda: _gemini_client().models.generate_content(
             model="gemini-2.5-flash", contents=prompt).text))
 
@@ -570,7 +572,8 @@ def health():
         "assistant": "Anjay AI",
         "chat_model": {
             "primary": os.getenv("GROQ_CHAT_MODEL", "openai/gpt-oss-120b") if os.getenv("GROQ_API_KEY", "").strip() else None,
-            "fallback": os.getenv("GEMINI_CHAT_MODEL", "gemini-2.5-flash"),
+            "fallback": os.getenv("GEMINI_CHAT_MODEL", "gemini-2.5-flash")
+                        if os.getenv("ANJAY_ENABLE_GEMINI_FALLBACK", "").lower() in {"1", "true", "yes"} else None,
         },
         "providers": {
             "gemini": bool(os.getenv("GEMINI_API_KEY")),
