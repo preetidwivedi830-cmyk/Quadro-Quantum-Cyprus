@@ -11,6 +11,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -31,9 +33,16 @@ EXCLUDED_DIRS = {
     "media_output", "runtime_sessions", "anjay_forge_jobs",
     "reference", "SM19_AI_Physics_Engineer_Upgrade",
 }
+SAFE_IMPORTS = {
+    "future", "math", "json", "re", "statistics", "decimal", "fractions",
+    "itertools", "collections", "typing", "enum", "functools", "operator",
+    "string", "textwrap", "random", "datetime",
+}
 FORBIDDEN_IMPORTS = {
     "subprocess", "socket", "ctypes", "multiprocessing", "pty",
-    "pickle", "marshal", "importlib", "builtins", "winreg",
+    "pickle", "marshal", "importlib", "builtins", "winreg", "os", "sys",
+    "pathlib", "shutil", "tempfile", "resource", "signal", "asyncio",
+    "urllib", "http", "ssl", "webbrowser", "inspect", "traceback",
 }
 FORBIDDEN_NAMES = {
     "eval", "exec", "open", "__import__", "input", "breakpoint",
@@ -375,8 +384,10 @@ def _batch_prompt(request_text: str, tasks: list[dict[str, Any]],
         "def run(context: dict) -> dict. The function returns a dictionary and reads prerequisite outputs "
         "from context.get('dependency_results', {}). Keep module-level statements to imports, docstring, "
         "and literal constants only. No top-level code execution. No eval, exec, compile, open, subprocess, "
-        "sockets, shell commands, or network access. You may import existing project modules only when their "
-        "interfaces are present in the inventory. Add small adapters; do not rewrite existing programs.\n\n"
+        "sockets, shell commands, or network access. Imports are restricted to future, math, json, re, statistics, "
+        "decimal, fractions, itertools, collections, typing, enum, functools, operator, string, textwrap, "
+        "random, and datetime. Use context-provided interface metadata rather than importing existing Anjay "
+        "modules. Add small adapters; do not rewrite existing programs.\n\n"
         f"USER REQUEST:\n{request_text[:6000]}\n\n"
         f"EXISTING PROGRAMS (read and AST-inspected; read-only):\n{json.dumps(compact, ensure_ascii=False)[:14000]}\n\n"
         f"TASKS:\n{json.dumps(tasks, ensure_ascii=False)}"
@@ -465,16 +476,16 @@ def _validate_generated_code(code: str, filename: str) -> list[str]:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 root = alias.name.split(".", 1)[0]
-                if root in FORBIDDEN_IMPORTS:
-                    problems.append(f"forbidden import: {root}")
+                if root not in SAFE_IMPORTS:
+                    problems.append(f"import is not allowed in the restricted runtime: {root}")
         elif isinstance(node, ast.ImportFrom):
             root = (node.module or "").split(".", 1)[0]
-            if root in FORBIDDEN_IMPORTS:
-                problems.append(f"forbidden import: {root}")
-        elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
-            problems.append(f"forbidden operation: {node.id}")
-        elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
-            problems.append(f"forbidden system operation: {node.attr}")
+            if root not in SAFE_IMPORTS:
+                problems.append(f"import is not allowed in the restricted runtime: {root}")
+        elif isinstance(node, ast.Name) and (node.id in FORBIDDEN_NAMES or node.id.startswith("__")):
+            problems.append(f"forbidden operation or private name: {node.id}")
+        elif isinstance(node, ast.Attribute) and (node.attr in FORBIDDEN_ATTRIBUTES or node.attr.startswith("_")):
+            problems.append(f"forbidden system or private attribute: {node.attr}")
     return sorted(set(problems))
 
 
@@ -500,12 +511,15 @@ def _repair_batch_with_gemini(invalid: list[dict[str, Any]], provider: dict[str,
             "id": item["task"]["id"],
             "filename": item["task"]["file"],
             "errors": item["errors"],
+            "runtime_error": item.get("runtime_error", ""),
+            "runtime_output": item.get("runtime_output", "")[:1800],
             "code": item["code"][:7000],
         }
         for item in invalid[:10]
     ]
     prompt = (
-        "Repair these Python modules so they pass the listed compile and contract errors. "
+        "Repair these Python modules so they pass the listed compile, contract, and runtime errors. "
+        "Use the traceback and captured output to fix the actual failure, not merely hide it. "
         "Return JSON only: {\"files\":[{\"id\":123,\"code\":\"complete corrected Python source\"}]}. "
         "Each must define exactly def run(context: dict) -> dict. No file, network, shell, or dynamic "
         "execution operations; no top-level side effects. Preserve the original task intent. Return every id.\n\n"
@@ -559,7 +573,7 @@ def _source_hashes_unchanged(base_dir: Path, inventory: dict[str, Any]) -> bool:
 def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
                code_by_id: dict[int, str], results: list[dict[str, Any]],
                inventory: dict[str, Any], planner_provider: str,
-               provider_counts: dict[str, int]) -> Path:
+               provider_counts: dict[str, int], runtime_report: dict[str, Any]) -> Path:
     package = job_dir / "package"
     parts_dir = package / "parts"
     parts_dir.mkdir(parents=True, exist_ok=True)
@@ -602,8 +616,19 @@ def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
         "parts": results,
         "note": "Static compile and AST checks only. No generated module was executed on the server.",
     }
+    compile_report["runtime_passed"] = sum(1 for item in results if item.get("runtime_passed"))
+    compile_report["runtime_failed"] = sum(1 for item in results if item.get("runtime_status") == "failed")
+    compile_report["repair_rounds"] = max((1 if item.get("gemini_repaired") else 0 for item in results), default=0)
+    compile_report["note"] = (
+        "Python compile and AST checks plus restricted runtime smoke tests. The runtime uses a child interpreter, "
+        "reduced builtins, import allowlist, wall-clock timeout and POSIX resource limits. This is defense-in-depth, "
+        "not a hardened container or absolute security boundary; review code before running it elsewhere."
+    )
     (package / "compile_report.json").write_text(
         json.dumps(compile_report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (package / "runtime_report.json").write_text(
+        json.dumps(runtime_report, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
     )
     phase_rows = []
     for phase_num in range(1, PHASE_COUNT + 1):
@@ -625,14 +650,15 @@ def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
         "# Anjay Forge 500 package\n\n"
         "This archive contains exactly 500 numbered Python task modules in parts/.\n\n"
         "Also included: manifest.json, source_inventory.json, COMPATIBILITY_LADDER.md, "
-        "compile_report.json, and run_all.py.\n\n"
+        "compile_report.json, runtime_report.json, and run_all.py.\n\n"
         "Forge reads existing Python source and records public symbols, imports, and SHA-256 hashes. "
         "It writes only into this new package and never edits original source programs.\n\n"
         f"Providers recorded for this job: {provider_names}. Only providers with configured API keys participate. "
         "Provider assignment rotates across Gemini, Groq, OpenRouter, and Meta AI. Gemini repairs failed parts when configured.\n\n"
         f"Request: {request_text[:6000]}\n\n"
-        "Validation uses Python compile() and AST checks. Model-generated modules are not executed on the server. "
-        "Review every file before running the optional runner."
+        "Validation uses Python compile(), AST checks, and restricted runtime smoke tests in a child interpreter. "
+        "The child process uses reduced builtins, an import allowlist, a timeout and resource limits; this is not "
+        "a hardened container boundary. Review every file before running the optional runner."
     )
     (package / "README.md").write_text(readme, encoding="utf-8")
 
@@ -679,6 +705,198 @@ if __name__ == "__main__":
             if item.is_file():
                 archive.write(item, item.relative_to(package).as_posix())
     return archive_path
+
+
+def _runtime_resource_limits() -> None:
+    """Apply conservative POSIX limits to the short-lived Forge worker."""
+    if os.name != "posix":
+        return
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_CPU, (45, 45))
+        resource.setrlimit(resource.RLIMIT_AS, (384 * 1024 * 1024, 384 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (2 * 1024 * 1024, 2 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
+    except Exception:
+        return
+
+
+def _execute_generated_package(job_dir: Path, tasks: list[dict[str, Any]],
+                               code_by_id: dict[int, str], request_text: str) -> dict[str, Any]:
+    """Smoke-run task entry points in a constrained child interpreter.
+
+    This is defense-in-depth, not an OS/container security boundary. Generated
+    code is limited by AST checks, a reduced builtins table, import allowlist,
+    process timeout, and POSIX resource limits.
+    """
+    runtime_dir = job_dir / "runtime_check"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    parts_dir = runtime_dir / "parts"
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    for task in tasks:
+        (parts_dir / task["file"]).write_text(code_by_id[task["id"]], encoding="utf-8")
+
+    payload_path = runtime_dir / "runtime_input.json"
+    payload_path.write_text(json.dumps({
+        "tasks": tasks,
+        "request": request_text[:6000],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    runner_path = runtime_dir / "restricted_runner.py"
+    runner_path.write_text(r'''from __future__ import annotations
+import builtins
+import contextlib
+import io
+import json
+import sys
+import traceback
+from pathlib import Path
+
+SAFE_IMPORTS = {
+    "future", "math", "json", "re", "statistics", "decimal", "fractions",
+    "itertools", "collections", "typing", "enum", "functools", "operator",
+    "string", "textwrap", "random", "datetime",
+}
+ORIGINAL_IMPORT = builtins.__import__
+
+def safe_import(name, globals=None, locals=None, fromlist=(), level=0):
+    root = str(name).split(".", 1)[0]
+    if level or root not in SAFE_IMPORTS:
+        raise ImportError("Import blocked by Anjay Forge restricted runtime: " + str(name))
+    return ORIGINAL_IMPORT(name, globals, locals, fromlist, level)
+
+SAFE_BUILTINS = {
+    name: getattr(builtins, name)
+    for name in (
+        "abs", "all", "any", "bool", "dict", "enumerate", "filter",
+        "float", "int", "isinstance", "issubclass", "iter", "len",
+        "list", "map", "max", "min", "next", "print", "range",
+        "repr", "reversed", "round", "set", "slice", "sorted",
+        "str", "sum", "tuple", "zip", "Exception", "ArithmeticError",
+        "AssertionError", "AttributeError", "IndexError", "KeyError",
+        "LookupError", "NotImplementedError", "RuntimeError",
+        "StopIteration", "TypeError", "ValueError", "ZeroDivisionError",
+    )
+}
+SAFE_BUILTINS["__import__"] = safe_import
+
+def main():
+    root = Path(sys.argv[1]).resolve()
+    payload = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+    results = {}
+    rows = []
+    for task in payload["tasks"]:
+        part_name = Path(task["file"]).stem
+        source_path = (root / "parts" / task["file"]).resolve()
+        if source_path.parent != (root / "parts").resolve():
+            rows.append({"id": task["id"], "status": "failed", "error": "Invalid module path"})
+            results[part_name] = {"status": "runtime_error", "error": "Invalid module path"}
+            continue
+        stdout_buffer = io.StringIO()
+        stderr_buffer = io.StringIO()
+        try:
+            source = source_path.read_text(encoding="utf-8")
+            namespace = {
+                "__builtins__": SAFE_BUILTINS,
+                "__name__": "anjay_forge_" + part_name,
+            }
+            dependency_results = {
+                name: results[name]
+                for name in task.get("requires", [])
+                if name in results
+            }
+            context = {
+                "task_id": task["id"],
+                "task": task,
+                "request": payload.get("request", ""),
+                "results": results,
+                "dependency_results": dependency_results,
+                "available_interfaces": {},
+            }
+            with contextlib.redirect_stdout(stdout_buffer), contextlib.redirect_stderr(stderr_buffer):
+                exec(compile(source, task["file"], "exec", dont_inherit=True), namespace, namespace)
+                entry = namespace.get("run")
+                if not callable(entry):
+                    raise TypeError("Module did not expose callable run(context)")
+                value = entry(context)
+                if not isinstance(value, dict):
+                    raise TypeError("run(context) must return a dictionary")
+            results[part_name] = value
+            rows.append({
+                "id": task["id"],
+                "status": "passed",
+                "not_implemented": value.get("status") == "not_implemented",
+                "stdout": stdout_buffer.getvalue()[:1800],
+                "stderr": stderr_buffer.getvalue()[:1200],
+                "result": value,
+            })
+        except BaseException as exc:
+            error = type(exc).__name__ + ": " + str(exc)
+            trace = traceback.format_exc()[-3200:]
+            results[part_name] = {"status": "runtime_error", "error": error}
+            rows.append({
+                "id": task["id"],
+                "status": "failed",
+                "error": error,
+                "traceback": trace,
+                "stdout": stdout_buffer.getvalue()[:1800],
+                "stderr": stderr_buffer.getvalue()[:1200],
+            })
+    report = {
+        "total": len(rows),
+        "passed": sum(1 for row in rows if row["status"] == "passed"),
+        "failed": sum(1 for row in rows if row["status"] != "passed"),
+        "not_implemented": sum(1 for row in rows if row.get("not_implemented")),
+        "rows": rows,
+    }
+    Path(root / "runtime_report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2, default=str)[:4_000_000],
+        encoding="utf-8",
+    )
+
+if __name__ == "__main__":
+    main()
+''', encoding="utf-8")
+
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-I", str(runner_path), str(runtime_dir), str(payload_path)],
+            cwd=str(runtime_dir),
+            capture_output=True,
+            text=True,
+            timeout=65,
+            env={"PYTHONIOENCODING": "utf-8", "PYTHONHASHSEED": "0"},
+            preexec_fn=_runtime_resource_limits if os.name == "posix" else None,
+            check=False,
+        )
+        report_path = runtime_dir / "runtime_report.json"
+        if report_path.is_file():
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["worker_return_code"] = completed.returncode
+            report["worker_stdout"] = (completed.stdout or "")[-1800:]
+            report["worker_stderr"] = (completed.stderr or "")[-1800:]
+            return report
+        detail = (completed.stderr or completed.stdout or "Worker exited without a report")[-3200:]
+        return {
+            "total": len(tasks), "passed": 0, "failed": len(tasks),
+            "not_implemented": 0, "worker_return_code": completed.returncode,
+            "worker_error": detail, "rows": [
+                {"id": task["id"], "status": "failed", "error": detail[:1200]}
+                for task in tasks
+            ],
+        }
+    except subprocess.TimeoutExpired as exc:
+        detail = "Restricted runtime exceeded the 65-second wall-clock limit."
+        if exc.stderr:
+            detail += " " + str(exc.stderr)[-1200:]
+        return {
+            "total": len(tasks), "passed": 0, "failed": len(tasks),
+            "not_implemented": 0, "worker_error": detail,
+            "rows": [
+                {"id": task["id"], "status": "failed", "error": detail}
+                for task in tasks
+            ],
+        }
 
 
 def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
@@ -743,72 +961,134 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                     batches_completed=(completed + BATCH_SIZE - 1) // BATCH_SIZE,
                 )
 
-        invalid: list[dict[str, Any]] = []
+        static_invalid: dict[int, dict[str, Any]] = {}
         for task in tasks:
             code = generated.get(task["id"], "")
             errors = _validate_generated_code(code, task["file"])
             if errors:
-                invalid.append({
+                static_invalid[task["id"]] = {
                     "task": task, "code": code,
                     "errors": errors if code else ["provider did not return this task module"],
-                })
+                }
 
         repaired: set[int] = set()
         gemini = next((provider for provider in providers if provider["kind"] == "gemini"), None)
-        if invalid and gemini:
+        repair_candidates = list(static_invalid.values())
+        runtime_report: dict[str, Any] = {}
+        code_by_id: dict[int, str] = {}
+        runtime_rows: dict[int, dict[str, Any]] = {}
+        repair_rounds = 0
+
+        while True:
+            if repair_candidates and gemini and repair_rounds < 2:
+                _update_job(
+                    job_id, stage="Gemini debugging",
+                    message=f"Gemini repair round {repair_rounds + 1}/2: reviewing {len(repair_candidates)} compiler or runtime failure(s).",
+                    invalid_parts=len(repair_candidates),
+                    repair_rounds=repair_rounds,
+                )
+                for index in range(0, len(repair_candidates), 10):
+                    group = repair_candidates[index:index + 10]
+                    try:
+                        fixes = _repair_batch_with_gemini(group, gemini, provider_counts)
+                        for item in group:
+                            task_id = item["task"]["id"]
+                            fixed = fixes.get(task_id)
+                            if fixed and not _validate_generated_code(fixed, item["task"]["file"]):
+                                generated[task_id] = fixed
+                                repaired.add(task_id)
+                                static_invalid.pop(task_id, None)
+                    except Exception as exc:
+                        warnings.append(f"Gemini repair batch: {type(exc).__name__}: {str(exc)[:200]}")
+                repair_rounds += 1
+
+            code_by_id = {}
+            for task in tasks:
+                task_id = task["id"]
+                code = generated.get(task_id, "")
+                errors = _validate_generated_code(code, task["file"])
+                if errors:
+                    code = _safe_placeholder(task, "; ".join(errors))
+                code_by_id[task_id] = code
+
             _update_job(
-                job_id, stage="Gemini debugging",
-                message=f"Gemini is reviewing {len(invalid)} part(s) that failed compiler or contract checks.",
-                invalid_parts=len(invalid),
+                job_id, stage="Restricted runtime smoke tests",
+                message=f"Executing {TASK_COUNT} generated entry points in a constrained child interpreter (repair round {repair_rounds}/2).",
+                repair_rounds=repair_rounds,
             )
-            for index in range(0, len(invalid), 10):
-                group = invalid[index:index + 10]
-                try:
-                    fixes = _repair_batch_with_gemini(group, gemini, provider_counts)
-                    for item in group:
-                        task_id = item["task"]["id"]
-                        fixed = fixes.get(task_id)
-                        if fixed and not _validate_generated_code(fixed, item["task"]["file"]):
-                            generated[task_id] = fixed
-                            repaired.add(task_id)
-                except Exception as exc:
-                    warnings.append(f"Gemini repair batch: {type(exc).__name__}: {str(exc)[:200]}")
+            runtime_report = _execute_generated_package(job_dir, tasks, code_by_id, request_text)
+            runtime_rows = {
+                int(row.get("id", 0)): row
+                for row in runtime_report.get("rows", [])
+                if isinstance(row, dict)
+            }
+            repair_candidates = []
+            for task in tasks:
+                task_id = task["id"]
+                row = runtime_rows.get(task_id, {})
+                if row.get("status") != "failed":
+                    continue
+                original_code = generated.get(task_id, "")
+                if _validate_generated_code(original_code, task["file"]):
+                    continue
+                repair_candidates.append({
+                    "task": task,
+                    "code": original_code,
+                    "errors": ["Runtime execution failed"],
+                    "runtime_error": row.get("error", "Unknown runtime error"),
+                    "runtime_output": "\n".join([
+                        str(row.get("stdout", "")),
+                        str(row.get("stderr", "")),
+                        str(row.get("traceback", "")),
+                    ])[-5000:],
+                })
+            if not repair_candidates or not gemini or repair_rounds >= 2:
+                break
 
         results: list[dict[str, Any]] = []
-        code_by_id: dict[int, str] = {}
-        invalid_ids = {item["task"]["id"]: item for item in invalid}
         for task in tasks:
             task_id = task["id"]
-            code = generated.get(task_id, "")
-            errors = _validate_generated_code(code, task["file"])
-            placeholder = bool(errors)
-            if placeholder:
-                code = _safe_placeholder(task, "; ".join(errors))
-            code_by_id[task_id] = code
+            original_code = generated.get(task_id, "")
+            compile_errors = _validate_generated_code(original_code, task["file"])
+            placeholder = bool(compile_errors)
+            runtime_row = runtime_rows.get(task_id, {})
             results.append({
                 "id": task_id,
                 "file": task["file"],
                 "provider": provider_for_task.get(task_id, "safe placeholder"),
-                "syntax_compiled": not bool(_validate_generated_code(code, task["file"])),
-                "contract_passed": not bool(_validate_generated_code(code, task["file"])),
+                "syntax_compiled": not placeholder,
+                "contract_passed": not placeholder,
+                "runtime_passed": runtime_row.get("status") == "passed" and not placeholder,
+                "runtime_status": runtime_row.get("status", "not_run"),
+                "runtime_output": str(runtime_row.get("stdout", ""))[:1800],
+                "runtime_error": str(runtime_row.get("error", ""))[:1800],
                 "gemini_repaired": task_id in repaired,
                 "placeholder": placeholder,
-                "review_required": placeholder,
-                "errors_before_repair": invalid_ids.get(task_id, {}).get("errors", []),
+                "review_required": placeholder or runtime_row.get("status") != "passed",
+                "errors_before_repair": static_invalid.get(task_id, {}).get("errors", []),
                 "requires": task["requires"],
             })
 
         _update_job(
             job_id, stage="Building ZIP archive",
-            message="Final compiler and interface checks complete. Packaging the 500 modules.",
+            message="Compiler, restricted runtime smoke tests and Gemini repair loop finished. Packaging reports and modules.",
             syntax_compiled=sum(1 for item in results if item["syntax_compiled"]),
+            runtime_passed=sum(1 for item in results if item["runtime_passed"]),
+            runtime_failed=sum(1 for item in results if item["runtime_status"] == "failed"),
             gemini_repaired=len(repaired),
+            repair_rounds=repair_rounds,
             safe_placeholders=sum(1 for item in results if item["placeholder"]),
+            runtime_summary={
+                "total": runtime_report.get("total", TASK_COUNT),
+                "passed": runtime_report.get("passed", 0),
+                "failed": runtime_report.get("failed", TASK_COUNT),
+                "not_implemented": runtime_report.get("not_implemented", 0),
+            },
             provider_counts=provider_counts,
         )
         archive_path = _build_zip(
             job_dir, request_text, tasks, code_by_id, results,
-            inventory, planner_provider, provider_counts,
+            inventory, planner_provider, provider_counts, runtime_report,
         )
         unchanged = _source_hashes_unchanged(root, inventory)
         _update_job(
@@ -823,6 +1103,14 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
             source_files_read=inventory["file_count"],
             planner_provider=planner_provider,
             provider_counts=provider_counts,
+            runtime_summary={
+                "total": runtime_report.get("total", TASK_COUNT),
+                "passed": runtime_report.get("passed", 0),
+                "failed": runtime_report.get("failed", TASK_COUNT),
+                "not_implemented": runtime_report.get("not_implemented", 0),
+            },
+            runtime_failures=[row for row in runtime_report.get("rows", []) if row.get("status") == "failed"][:20],
+            repair_rounds=repair_rounds,
             generation_warnings=warnings[:40],
             finished_at=int(time.time()),
         )
