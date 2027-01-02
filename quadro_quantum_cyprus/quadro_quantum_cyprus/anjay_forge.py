@@ -90,17 +90,11 @@ TASK_ROLES = [
 def configured_providers() -> list[dict[str, str]]:
     """Return configured providers without exposing secret values."""
     providers: list[dict[str, str]] = []
-    if os.getenv("GEMINI_API_KEY", "").strip():
-        providers.append({
-            "name": "Gemini", "kind": "gemini",
-            "model": os.getenv("ANJAY_FORGE_GEMINI_MODEL", "gemini-2.5-flash"),
-            "key_env": "GEMINI_API_KEY",
-        })
     if os.getenv("GROQ_API_KEY", "").strip():
         providers.append({
             "name": "Groq", "kind": "openai",
             "url": "https://api.groq.com/openai/v1/chat/completions",
-            "model": os.getenv("ANJAY_FORGE_GROQ_MODEL", "llama-3.3-70b-versatile"),
+            "model": os.getenv("ANJAY_FORGE_GROQ_MODEL", os.getenv("GROQ_CHAT_MODEL", "openai/gpt-oss-120b")),
             "key_env": "GROQ_API_KEY",
         })
     if os.getenv("OPENROUTER_API_KEY", "").strip():
@@ -116,6 +110,12 @@ def configured_providers() -> list[dict[str, str]]:
             "url": "https://api.llama.com/compat/v1/chat/completions",
             "model": os.getenv("ANJAY_FORGE_META_MODEL", "Llama-4-Maverick-17B-128E-Instruct-FP8"),
             "key_env": "META_API_KEY",
+        })
+    if os.getenv("ANJAY_ENABLE_GEMINI_FALLBACK", "").lower() in {"1", "true", "yes"} and os.getenv("GEMINI_API_KEY", "").strip():
+        providers.append({
+            "name": "Gemini", "kind": "gemini",
+            "model": os.getenv("ANJAY_FORGE_GEMINI_MODEL", "gemini-2.5-flash"),
+            "key_env": "GEMINI_API_KEY",
         })
     return providers
 
@@ -300,7 +300,7 @@ def inspect_existing_programs(base_dir: str | Path) -> dict[str, Any]:
 def _phase_plan(request_text: str, inventory: dict[str, Any],
                 providers: list[dict[str, str]], provider_counts: dict[str, int]
                 ) -> tuple[list[tuple[str, str]], str]:
-    planner = next((p for p in providers if p["kind"] == "gemini"), providers[0])
+    planner = next((p for p in providers if p["name"] == "Groq"), providers[0])
     compact_inventory = [
         {
             "path": item["path"],
@@ -454,8 +454,8 @@ def _select_interfaces(request_text: str, tasks: list[dict[str, Any]],
 def _provider_error(provider: dict[str, str], exc: Exception) -> str:
     """Keep configured credentials out of job status and reports."""
     detail = str(exc)
-    for item in configured_providers():
-        key = os.getenv(item["key_env"], "").strip()
+    for key_env in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "META_API_KEY"):
+        key = os.getenv(key_env, "").strip()
         if key:
             detail = detail.replace(key, "[redacted]")
     return f"{provider['name']}: {type(exc).__name__}: {detail[:240]}"
@@ -556,7 +556,8 @@ def _generate_batch(batch_index: int, batch: list[dict[str, Any]], request_text:
     split_retry = False
     if not providers:
         return generated, owners, ["No coding provider is configured."]
-    selected_index = batch_index % len(providers)
+    selected_index = next((i for i, p in enumerate(providers) if p["name"] == "Groq"),
+                          batch_index % len(providers))
     ordered = providers[selected_index:] + providers[:selected_index]
     for provider in ordered:
         pending = [task for task in batch if task["id"] not in generated]
@@ -726,7 +727,7 @@ def _safe_placeholder(task: dict[str, Any], reason: str) -> str:
     )
 
 
-def _repair_batch_with_gemini(invalid: list[dict[str, Any]], provider: dict[str, str],
+def _repair_batch(invalid: list[dict[str, Any]], provider: dict[str, str],
                               provider_counts: dict[str, int]) -> dict[int, str]:
     if not invalid:
         return {}
@@ -756,7 +757,7 @@ def _repair_batch_with_gemini(invalid: list[dict[str, Any]], provider: dict[str,
     payload = _extract_json(_call_provider(provider, prompt, max_tokens=7000))
     rows = payload.get("files")
     if not isinstance(rows, list):
-        raise ValueError("Gemini repair response has no files array.")
+        raise ValueError("Repair response has no files array.")
     result: dict[int, str] = {}
     tasks_by_id = {item["task"]["id"]: item["task"] for item in invalid}
     for row in rows:
@@ -905,7 +906,8 @@ def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
         "Forge reads existing Python source and records public symbols, imports, and SHA-256 hashes. "
         "It writes only into this new package and never edits original source programs.\n\n"
         f"Providers recorded for this job: {provider_names}. Only providers with configured API keys participate. "
-        "Provider assignment rotates across Gemini, Groq, OpenRouter, and Meta AI. Gemini repairs failed parts when configured.\n\n"
+        "Groq is preferred for generation, planning and repair when configured. Other configured providers "
+        "can serve as fallbacks. Gemini requires explicit fallback enablement.\n\n"
         f"Request: {request_text[:6000]}\n\n"
         "Validation uses Python compile(), AST checks, and restricted runtime smoke tests in a child interpreter. "
         "The child process uses reduced builtins, an import allowlist, a timeout and resource limits; this is not "
@@ -1463,7 +1465,7 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                 }
 
         repaired: set[int] = set()
-        gemini = next((provider for provider in providers if provider["kind"] == "gemini"), None)
+        repair_provider = next((p for p in providers if p["name"] == "Groq"), providers[0])
         # Missing parts have already exhausted bounded preflight recovery.
         # Avoid spending another repair pass on blocked descendants.
         repair_candidates = []
@@ -1473,17 +1475,17 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
         repair_rounds = 0
 
         while True:
-            if repair_candidates and gemini and repair_rounds < 2:
+            if repair_candidates and repair_provider and repair_rounds < 2:
                 _update_job(
-                    job_id, stage="Gemini debugging",
-                    message=f"Gemini repair round {repair_rounds + 1}/2: reviewing {len(repair_candidates)} compiler or runtime failure(s).",
+                    job_id, stage="AI debugging",
+                    message=f"{repair_provider['name']} repair round {repair_rounds + 1}/2: reviewing {len(repair_candidates)} compiler or runtime failure(s).",
                     invalid_parts=len(repair_candidates),
                     repair_rounds=repair_rounds,
                 )
                 for index in range(0, len(repair_candidates), 10):
                     group = repair_candidates[index:index + 10]
                     try:
-                        fixes = _repair_batch_with_gemini(group, gemini, provider_counts)
+                        fixes = _repair_batch(group, repair_provider, provider_counts)
                         for item in group:
                             task_id = item["task"]["id"]
                             fixed = fixes.get(task_id)
@@ -1491,7 +1493,7 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                                 generated[task_id] = fixed
                                 repaired.add(task_id)
                     except Exception as exc:
-                        warnings.append(_provider_error(gemini, exc))
+                        warnings.append(_provider_error(repair_provider, exc))
                 repair_rounds += 1
 
             code_by_id = {}
@@ -1539,7 +1541,7 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                         str(row.get("traceback", "")),
                     ])[-5000:],
                 })
-            if not repair_candidates or not gemini or repair_rounds >= 2:
+            if not repair_candidates or not repair_provider or repair_rounds >= 2:
                 break
 
         results: list[dict[str, Any]] = []
@@ -1561,7 +1563,8 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                 "runtime_status": runtime_row.get("status", "not_run"),
                 "runtime_output": str(runtime_row.get("stdout", ""))[:1800],
                 "runtime_error": str(runtime_row.get("error", ""))[:1800],
-                "gemini_repaired": task_id in repaired,
+                "gemini_repaired": task_id in repaired and repair_provider["name"] == "Gemini",
+                "provider_repaired": task_id in repaired,
                 "placeholder": placeholder,
                 "review_required": placeholder or not runtime_row.get("functional_verified", False),
                 "errors_before_repair": static_invalid.get(task_id, {}).get("errors", []),
@@ -1571,11 +1574,12 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
 
         _update_job(
             job_id, stage="Building ZIP archive",
-            message="Compiler, restricted runtime smoke tests and Gemini repair loop finished. Packaging reports and modules.",
+            message="Compiler, restricted runtime checks and provider repair loop finished. Packaging reports and modules.",
             syntax_compiled=sum(1 for item in results if item["syntax_compiled"]),
             runtime_passed=sum(1 for item in results if item["runtime_passed"]),
             runtime_failed=sum(1 for item in results if item["runtime_status"] == "failed"),
-            gemini_repaired=len(repaired),
+            gemini_repaired=len(repaired) if repair_provider["name"] == "Gemini" else 0,
+            provider_repaired=len(repaired),
             repair_rounds=repair_rounds,
             safe_placeholders=sum(1 for item in results if item["placeholder"]),
             runtime_summary={
