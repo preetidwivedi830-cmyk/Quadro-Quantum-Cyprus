@@ -178,6 +178,49 @@ class ForgeArchitectureTests(unittest.TestCase):
             forge.start_build("make graphic driver for Windows XP", ".", ".")
         self.assertIsNone(forge._unsupported_target("Build a Python graphics driver simulator"))
 
+    def test_missing_foundation_stops_before_generating_descendants(self):
+        requested = []
+
+        def fail(index, batch, *args, **kwargs):
+            requested.extend(item["id"] for item in batch)
+            return {}, {}, ["Provider returned no valid checks"]
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            job = root / "job"
+            job.mkdir()
+            with patch.dict(forge.JOBS, {"test": {"job_dir": str(job)}}, clear=True), \
+                 patch.object(forge, "configured_providers", return_value=[{"name": "Test", "kind": "test"}]), \
+                 patch.object(forge, "_phase_plan", return_value=(forge.PHASE_FALLBACKS, "Test")), \
+                 patch.object(forge, "_generate_batch", side_effect=fail):
+                forge._run_job("test", "Build an inventory engine", str(root))
+                state = forge.JOBS["test"]
+                self.assertEqual(state["status"], "failed")
+                self.assertIn("Foundational module failed preflight", state["message"])
+                self.assertIn("Provider returned no valid checks", state["message"])
+        self.assertEqual(requested, [1, 1, 1])
+
+    def test_recovery_verifies_foundation_and_skips_blocked_tasks(self):
+        items = [task(1), task(2, [9])]
+        code = 'def run(context):\n    return {"value": context["input"]["n"]}\n'
+
+        def recover(index, batch, *args, **kwargs):
+            item = batch[0]
+            item["checks"] = checks()
+            return {item["id"]: code}, {item["id"]: "Test"}, []
+
+        verified, generated, owners = {}, {}, {}
+        with tempfile.TemporaryDirectory() as temporary, \
+             patch.object(forge, "_generate_batch", side_effect=recover) as call:
+            issues = forge._preflight_wave(
+                Path(temporary), items, {}, verified, generated, "test", {"files": []},
+                [{"name": "Test"}], {}, owners, [2], {1: "Missing source"}
+            )
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(set(verified), {1})
+        self.assertEqual(set(generated), {1})
+        self.assertIn("Blocked", issues[2])
+
     def test_full_plan_uses_phase_contracts_and_is_acyclic(self):
         tasks = forge._make_tasks("Build a test service", forge.PHASE_FALLBACKS)
         self.assertEqual(len(tasks), 500)

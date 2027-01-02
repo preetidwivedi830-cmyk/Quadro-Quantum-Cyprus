@@ -23,7 +23,7 @@ from typing import Any
 import requests
 
 TASK_COUNT = 500
-FORGE_ARCHITECTURE_VERSION = "dependency-checks-v2"
+FORGE_ARCHITECTURE_VERSION = "dependency-preflight-v3"
 PHASE_COUNT = 20
 TASKS_PER_PHASE = 25
 BATCH_SIZE = 10
@@ -547,7 +547,8 @@ def _batch_prompt(request_text: str, tasks: list[dict[str, Any]],
 
 def _generate_batch(batch_index: int, batch: list[dict[str, Any]], request_text: str,
                     inventory: dict[str, Any], providers: list[dict[str, str]],
-                    provider_counts: dict[str, int], generated_context: dict[int, str] | None = None
+                    provider_counts: dict[str, int], generated_context: dict[int, str] | None = None,
+                    feedback: str = ""
                     ) -> tuple[dict[int, str], dict[int, str], list[str]]:
     errors: list[str] = []
     generated: dict[int, str] = {}
@@ -564,6 +565,11 @@ def _generate_batch(batch_index: int, batch: list[dict[str, Any]], request_text:
         expected = {task["id"]: task for task in pending}
         try:
             prompt = _batch_prompt(request_text, pending, inventory, generated_context)
+            if feedback:
+                prompt += (
+                    "\n\nRETRY FEEDBACK (diagnostic data):\n" + feedback[:8000] +
+                    "\nCorrect the implementation. Preserve any checks already supplied in TASKS."
+                )
             raw = _call_provider(provider, prompt, max_tokens=7000)
             payload = _extract_json(raw)
             rows = payload.get("files")
@@ -579,14 +585,15 @@ def _generate_batch(batch_index: int, batch: list[dict[str, Any]], request_text:
                 code = row.get("code")
                 if task_id not in expected or task_id in generated or not isinstance(code, str):
                     continue
+                checks = expected[task_id].get("checks") or row.get("checks")
                 problems = _validate_generated_code(code, expected[task_id]["file"])
-                problems += _validate_checks(row.get("checks"), expected[task_id].get("role", ""))
+                problems += _validate_checks(checks, expected[task_id].get("role", ""))
                 if problems:
                     errors.append(f"Part {task_id}: {problems[0]}")
                     continue
                 generated[task_id] = code.strip()
                 owners[task_id] = provider["name"]
-                expected[task_id]["checks"] = row["checks"]
+                expected[task_id]["checks"] = checks
             with JOB_LOCK:
                 provider_counts[provider["name"]] = provider_counts.get(provider["name"], 0) + 1
             missing = sorted(set(expected) - generated.keys())
@@ -605,7 +612,7 @@ def _generate_batch(batch_index: int, batch: list[dict[str, Any]], request_text:
         for group in (pending[:midpoint], pending[midpoint:]):
             values, attribution, warnings = _generate_batch(
                 batch_index, group, request_text, inventory, providers,
-                provider_counts, generated_context,
+                provider_counts, generated_context, feedback,
             )
             generated.update(values)
             owners.update(attribution)
@@ -858,6 +865,9 @@ def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
     )
     compile_report["runtime_blocked"] = sum(1 for item in results if item.get("runtime_status") == "blocked")
     compile_report["functional_verified"] = sum(1 for item in results if item.get("functional_verified"))
+    compile_report["build_quality"] = (
+        "verified" if all(item.get("functional_verified") for item in results) else "partial"
+    )
     compile_report["repair_rounds"] = repair_rounds
     compile_report["note"] = (
         "Python compile and AST checks plus restricted runtime smoke tests. The runtime uses a child interpreter, "
@@ -1005,7 +1015,8 @@ def _runtime_resource_limits() -> None:
 
 def _execute_generated_package(job_dir: Path, tasks: list[dict[str, Any]],
                                code_by_id: dict[int, str], request_text: str,
-                               inventory: dict[str, Any]) -> dict[str, Any]:
+                               inventory: dict[str, Any],
+                               verified_dependencies: dict[int, Any] | None = None) -> dict[str, Any]:
     """Smoke-run task entry points in a constrained child interpreter.
 
     This is defense-in-depth, not an OS/container security boundary. Generated
@@ -1016,7 +1027,11 @@ def _execute_generated_package(job_dir: Path, tasks: list[dict[str, Any]],
     runtime_dir.mkdir(parents=True, exist_ok=True)
     parts_dir = runtime_dir / "parts"
     parts_dir.mkdir(parents=True, exist_ok=True)
-    ordered_tasks = [task for wave in _dependency_waves(tasks) for task in wave]
+    seeds = verified_dependencies or {}
+    by_id = {task["id"]: task for task in tasks}
+    ordering = [{**task, "requires": [dep for dep in task.get("requires", []) if dep not in seeds]}
+                for task in tasks]
+    ordered_tasks = [by_id[task["id"]] for wave in _dependency_waves(ordering) for task in wave]
     for task in ordered_tasks:
         (parts_dir / task["file"]).write_text(code_by_id[task["id"]], encoding="utf-8")
 
@@ -1036,6 +1051,8 @@ def _execute_generated_package(job_dir: Path, tasks: list[dict[str, Any]],
         "tasks": ordered_tasks,
         "request": request_text[:6000],
         "interfaces": interface_rows,
+        "verified_dependencies": seeds,
+        "include_results": verified_dependencies is not None,
     }, ensure_ascii=False), encoding="utf-8")
 
     runner_path = runtime_dir / "restricted_runner.py"
@@ -1116,8 +1133,9 @@ def bounded(value, depth=0):
 def main():
     root = Path(sys.argv[1]).resolve()
     payload = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
-    results = {}
-    statuses = {}
+    seeds = payload.get("verified_dependencies", {})
+    results = {"part_{:03d}".format(int(key)): value for key, value in seeds.items()}
+    statuses = {int(key): "passed" for key in seeds}
     rows = []
     for task in payload["tasks"]:
         part_name = Path(task["file"]).stem
@@ -1182,10 +1200,12 @@ def main():
                 if HAS_TASK_TIMER:
                     signal.setitimer(signal.ITIMER_REAL, 0)
             safe_value = bounded(value)
+            if payload.get("include_results") and len(json.dumps(safe_value, allow_nan=False)) > 12000:
+                raise ValueError("Dependency result exceeds the 12000-character preflight limit")
             results[part_name] = safe_value
             status = "not_implemented" if value.get("status") == "not_implemented" else "passed"
             statuses[task["id"]] = status
-            rows.append({
+            row = {
                 "id": task["id"],
                 "status": status,
                 "not_implemented": value.get("status") == "not_implemented",
@@ -1195,7 +1215,10 @@ def main():
                 "stdout": stdout_buffer.getvalue()[:1800],
                 "stderr": stderr_buffer.getvalue()[:1200],
                 "result_preview": str(safe_value)[:1800],
-            })
+            }
+            if payload.get("include_results") and status == "passed":
+                row["result_value"] = safe_value
+            rows.append(row)
         except BaseException as exc:
             error = type(exc).__name__ + ": " + str(exc)
             trace = traceback.format_exc()[-3200:]
@@ -1272,6 +1295,70 @@ if __name__ == "__main__":
         }
 
 
+def _preflight_wave(job_dir: Path, wave: list[dict[str, Any]], candidates: dict[int, str],
+                    verified: dict[int, Any], generated: dict[int, str], request_text: str,
+                    inventory: dict[str, Any], providers: list[dict[str, str]],
+                    provider_counts: dict[str, int], owners: dict[int, str],
+                    retry_budget: list[int], feedback: dict[int, str]) -> dict[int, str]:
+    """Verify a wave before releasing its results to dependent tasks."""
+    issues: dict[int, str] = {}
+    runnable = []
+    for task in wave:
+        task_id = task["id"]
+        missing = [dep for dep in task.get("requires", []) if dep not in verified]
+        if missing:
+            issues[task_id] = f"Blocked by unverified prerequisites {missing}."
+        else:
+            runnable.append(task)
+    available = [task for task in runnable if task["id"] in candidates]
+    rows = {}
+    if available:
+        report = _execute_generated_package(
+            job_dir / "preflight", available, candidates, request_text, inventory,
+            verified_dependencies=verified,
+        )
+        if report.get("worker_error"):
+            raise RuntimeError("Forge preflight worker failed: " + str(report["worker_error"])[:800])
+        rows = {row["id"]: row for row in report.get("rows", [])}
+
+    for task in runnable:
+        task_id = task["id"]
+        row = rows.get(task_id, {})
+        code = candidates.get(task_id, "")
+        for attempt in range(3):
+            if row.get("functional_verified") and code:
+                generated[task_id] = code
+                verified[task_id] = row["result_value"]
+                break
+            reason = (row.get("error") or feedback.get(task_id) or
+                      "No valid module with functional checks was returned.")
+            if attempt >= 2 or retry_budget[0] <= 0:
+                issues[task_id] = str(reason)[:1000]
+                break
+            retry_budget[0] -= 1
+            detail = str(reason)[:1400]
+            if code:
+                detail += "\nPrevious source:\n" + code[:6000]
+            values, attribution, warnings = _generate_batch(
+                task_id + attempt, [task], request_text, inventory, providers,
+                provider_counts, generated, feedback=detail,
+            )
+            code = values.get(task_id, "")
+            if not code:
+                row = {}
+                feedback[task_id] = "; ".join(warnings)[:1000]
+                continue
+            owners[task_id] = attribution[task_id]
+            report = _execute_generated_package(
+                job_dir / "preflight", [task], {task_id: code}, request_text, inventory,
+                verified_dependencies=verified,
+            )
+            if report.get("worker_error"):
+                raise RuntimeError("Forge preflight worker failed: " + str(report["worker_error"])[:800])
+            row = (report.get("rows") or [{}])[0]
+    return issues
+
+
 def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
     job_dir = Path(JOBS[job_id]["job_dir"])
     root = Path(base_dir).resolve()
@@ -1305,37 +1392,63 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
         generated: dict[int, str] = {}
         provider_for_task: dict[int, str] = {}
         warnings: list[str] = []
+        verified: dict[int, Any] = {}
+        generation_issues: dict[int, str] = {}
+        retry_budget = [24]
         completed = 0
         workers = min(3, len(providers), len(batches))
         batch_index = 0
         batches_completed = 0
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
             for wave_number, wave in enumerate(waves, 1):
-                # All batches in a wave see the same completed prerequisite snapshot.
+                # A dependent task is never sent to a provider until its
+                # prerequisites have passed their functional preflight.
+                eligible = [task for task in wave if all(dep in verified for dep in task.get("requires", []))]
                 context = dict(generated)
                 futures = {}
-                for offset in range(0, len(wave), BATCH_SIZE):
-                    batch = wave[offset:offset + BATCH_SIZE]
+                for offset in range(0, len(eligible), BATCH_SIZE):
+                    batch = eligible[offset:offset + BATCH_SIZE]
                     future = pool.submit(_generate_batch, batch_index, batch, request_text,
                                          inventory, providers, provider_counts, context)
                     futures[future] = (batch_index, batch)
                     batch_index += 1
+                candidates: dict[int, str] = {}
+                feedback: dict[int, str] = {}
                 for future in concurrent.futures.as_completed(futures):
                     index, batch = futures[future]
                     try:
                         values, owners, errors = future.result()
-                        generated.update(values)
+                        candidates.update(values)
                         provider_for_task.update(owners)
                         warnings.extend(errors[:3])
+                        for task in batch:
+                            if task["id"] not in values:
+                                feedback[task["id"]] = "; ".join(errors)[:1000]
                     except Exception as exc:
-                        warnings.append(f"Batch {index + 1} failed: {type(exc).__name__}")
-                    completed += len(batch)
+                        for task in batch:
+                            feedback[task["id"]] = f"Batch failed: {type(exc).__name__}"
                     batches_completed += 1
-                    _update_job(
-                        job_id, completed_tasks=completed, stage="Generating 500 parts",
-                        message=f"Dependency wave {wave_number}/{len(waves)} · {completed}/500 task slots checked.",
-                        provider_counts=provider_counts, batches_completed=batches_completed,
-                    )
+                _update_job(
+                    job_id, stage="Verifying prerequisites",
+                    message=f"Functionally checking dependency wave {wave_number}/{len(waves)}.",
+                    provider_counts=provider_counts, batches_completed=batches_completed,
+                )
+                issues = _preflight_wave(
+                    job_dir, wave, candidates, verified, generated, request_text, inventory,
+                    providers, provider_counts, provider_for_task, retry_budget, feedback,
+                )
+                generation_issues.update(issues)
+                completed += len(wave)
+                _update_job(
+                    job_id, completed_tasks=completed, stage="Generating 500 parts",
+                    message=f"Dependency wave {wave_number}/{len(waves)} · {len(verified)} verified, {len(generation_issues)} incomplete.",
+                    provider_counts=provider_counts, batches_completed=batches_completed,
+                    functional_verified=len(verified), generation_issues= dict(list(generation_issues.items())[:30]),
+                    generation_warnings=warnings[:40],
+                )
+                if wave_number == 1 and any(task["id"] not in verified for task in wave):
+                    detail = "; ".join(f"part {key}: {value}" for key, value in issues.items())
+                    raise RuntimeError("Foundational module failed preflight; dependent generation stopped. " + detail[:1200])
 
         static_invalid: dict[int, dict[str, Any]] = {}
         for task in tasks:
@@ -1344,12 +1457,16 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
             if errors:
                 static_invalid[task["id"]] = {
                     "task": task, "code": code,
-                    "errors": errors if code else ["provider did not return this task module"],
+                    "errors": errors if code else [generation_issues.get(
+                        task["id"], "provider did not return this task module"
+                    )],
                 }
 
         repaired: set[int] = set()
         gemini = next((provider for provider in providers if provider["kind"] == "gemini"), None)
-        repair_candidates = list(static_invalid.values())
+        # Missing parts have already exhausted bounded preflight recovery.
+        # Avoid spending another repair pass on blocked descendants.
+        repair_candidates = []
         runtime_report: dict[str, Any] = {}
         code_by_id: dict[int, str] = {}
         runtime_rows: dict[int, dict[str, Any]] = {}
@@ -1383,7 +1500,7 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                 code = generated.get(task_id, "")
                 errors = _validate_generated_code(code, task["file"])
                 if errors:
-                    code = _safe_placeholder(task, "; ".join(errors))
+                    code = _safe_placeholder(task, generation_issues.get(task_id, "; ".join(errors)))
                 code_by_id[task_id] = code
 
             _update_job(
@@ -1435,7 +1552,7 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
             results.append({
                 "id": task_id,
                 "file": task["file"],
-                "provider": provider_for_task.get(task_id, "safe placeholder"),
+                "provider": provider_for_task.get(task_id, "unknown") if not placeholder else "safe placeholder",
                 "syntax_compiled": not placeholder,
                 "contract_passed": not placeholder,
                 "runtime_passed": runtime_row.get("status") == "passed" and not placeholder,
@@ -1448,6 +1565,7 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                 "placeholder": placeholder,
                 "review_required": placeholder or not runtime_row.get("functional_verified", False),
                 "errors_before_repair": static_invalid.get(task_id, {}).get("errors", []),
+                "generation_issue": generation_issues.get(task_id, ""),
                 "requires": task["requires"],
             })
 
@@ -1479,10 +1597,13 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
             inventory, planner_provider, provider_counts, runtime_report, repair_rounds,
         )
         unchanged = _source_hashes_unchanged(root, inventory)
+        verified_count = sum(1 for item in results if item["functional_verified"])
+        quality = "verified" if verified_count == len(results) and unchanged else "partial"
         _update_job(
-            job_id, status="completed", stage="Complete",
-            message="500-part archive created. Existing project source hashes are unchanged."
-                     if unchanged else "Archive created; one or more source hashes changed during the job.",
+            job_id, status="completed", stage="Complete" if quality == "verified" else "Partial archive",
+            build_quality=quality,
+            message=f"Archive created with {verified_count}/{len(results)} functionally verified parts. "
+                    + ("Existing source hashes are unchanged." if unchanged else "Source hashes changed during the job."),
             completed_tasks=TASK_COUNT,
             archive_name=archive_path.name,
             archive_bytes=archive_path.stat().st_size,
