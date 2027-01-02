@@ -34,7 +34,7 @@ EXCLUDED_DIRS = {
     "reference", "SM19_AI_Physics_Engineer_Upgrade",
 }
 SAFE_IMPORTS = {
-    "future", "math", "json", "re", "statistics", "decimal", "fractions",
+    "__future__", "math", "json", "re", "statistics", "decimal", "fractions",
     "itertools", "collections", "typing", "enum", "functools", "operator",
     "string", "textwrap", "random", "datetime",
 }
@@ -573,7 +573,8 @@ def _source_hashes_unchanged(base_dir: Path, inventory: dict[str, Any]) -> bool:
 def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
                code_by_id: dict[int, str], results: list[dict[str, Any]],
                inventory: dict[str, Any], planner_provider: str,
-               provider_counts: dict[str, int], runtime_report: dict[str, Any]) -> Path:
+               provider_counts: dict[str, int], runtime_report: dict[str, Any],
+               repair_rounds: int) -> Path:
     package = job_dir / "package"
     parts_dir = package / "parts"
     parts_dir.mkdir(parents=True, exist_ok=True)
@@ -618,7 +619,7 @@ def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
     }
     compile_report["runtime_passed"] = sum(1 for item in results if item.get("runtime_passed"))
     compile_report["runtime_failed"] = sum(1 for item in results if item.get("runtime_status") == "failed")
-    compile_report["repair_rounds"] = max((1 if item.get("gemini_repaired") else 0 for item in results), default=0)
+    compile_report["repair_rounds"] = repair_rounds
     compile_report["note"] = (
         "Python compile and AST checks plus restricted runtime smoke tests. The runtime uses a child interpreter, "
         "reduced builtins, import allowlist, wall-clock timeout and POSIX resource limits. This is defense-in-depth, "
@@ -749,11 +750,12 @@ import contextlib
 import io
 import json
 import sys
+import signal
 import traceback
 from pathlib import Path
 
 SAFE_IMPORTS = {
-    "future", "math", "json", "re", "statistics", "decimal", "fractions",
+    "__future__", "math", "json", "re", "statistics", "decimal", "fractions",
     "itertools", "collections", "typing", "enum", "functools", "operator",
     "string", "textwrap", "random", "datetime",
 }
@@ -780,6 +782,24 @@ SAFE_BUILTINS = {
 }
 SAFE_BUILTINS["__import__"] = safe_import
 
+def _task_timeout(_signum, _frame):
+    raise TimeoutError("Task exceeded the 1.5-second smoke-test limit")
+
+signal.signal(signal.SIGALRM, _task_timeout)
+
+def bounded(value, depth=0):
+    if depth > 5:
+        return "<depth-limit>"
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return value[:2000]
+    if isinstance(value, dict):
+        return {str(key)[:120]: bounded(item, depth + 1) for key, item in list(value.items())[:40]}
+    if isinstance(value, (list, tuple, set)):
+        return [bounded(item, depth + 1) for item in list(value)[:40]]
+    return str(value)[:500]
+
 def main():
     root = Path(sys.argv[1]).resolve()
     payload = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
@@ -801,9 +821,9 @@ def main():
                 "__name__": "anjay_forge_" + part_name,
             }
             dependency_results = {
-                name: results[name]
-                for name in task.get("requires", [])
-                if name in results
+                "part_{:03d}".format(int(dependency_id)): results["part_{:03d}".format(int(dependency_id))]
+                for dependency_id in task.get("requires", [])
+                if "part_{:03d}".format(int(dependency_id)) in results
             }
             context = {
                 "task_id": task["id"],
@@ -813,22 +833,27 @@ def main():
                 "dependency_results": dependency_results,
                 "available_interfaces": {},
             }
-            with contextlib.redirect_stdout(stdout_buffer), contextlib.redirect_stderr(stderr_buffer):
-                exec(compile(source, task["file"], "exec", dont_inherit=True), namespace, namespace)
-                entry = namespace.get("run")
-                if not callable(entry):
-                    raise TypeError("Module did not expose callable run(context)")
-                value = entry(context)
-                if not isinstance(value, dict):
-                    raise TypeError("run(context) must return a dictionary")
-            results[part_name] = value
+            signal.setitimer(signal.ITIMER_REAL, 1.5)
+            try:
+                with contextlib.redirect_stdout(stdout_buffer), contextlib.redirect_stderr(stderr_buffer):
+                    exec(compile(source, task["file"], "exec", dont_inherit=True), namespace, namespace)
+                    entry = namespace.get("run")
+                    if not callable(entry):
+                        raise TypeError("Module did not expose callable run(context)")
+                    value = entry(context)
+                    if not isinstance(value, dict):
+                        raise TypeError("run(context) must return a dictionary")
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+            safe_value = bounded(value)
+            results[part_name] = safe_value
             rows.append({
                 "id": task["id"],
                 "status": "passed",
                 "not_implemented": value.get("status") == "not_implemented",
                 "stdout": stdout_buffer.getvalue()[:1800],
                 "stderr": stderr_buffer.getvalue()[:1200],
-                "result": value,
+                "result_preview": str(safe_value)[:1800],
             })
         except BaseException as exc:
             error = type(exc).__name__ + ": " + str(exc)
@@ -1064,7 +1089,7 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
                 "runtime_error": str(runtime_row.get("error", ""))[:1800],
                 "gemini_repaired": task_id in repaired,
                 "placeholder": placeholder,
-                "review_required": placeholder or runtime_row.get("status") != "passed",
+                "review_required": placeholder or runtime_row.get("status") != "passed" or bool(runtime_row.get("not_implemented")),
                 "errors_before_repair": static_invalid.get(task_id, {}).get("errors", []),
                 "requires": task["requires"],
             })
@@ -1088,7 +1113,7 @@ def _run_job(job_id: str, request_text: str, base_dir: str) -> None:
         )
         archive_path = _build_zip(
             job_dir, request_text, tasks, code_by_id, results,
-            inventory, planner_provider, provider_counts, runtime_report,
+            inventory, planner_provider, provider_counts, runtime_report, repair_rounds,
         )
         unchanged = _source_hashes_unchanged(root, inventory)
         _update_job(
