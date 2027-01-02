@@ -1,7 +1,7 @@
-"""Anjay Forge 500: additive provider-routed generation and static validation.
+"""Anjay Forge 500: provider-routed generation, validation and restricted smoke tests.
 
 Existing source programs are read for AST/interface inventory and hashes only.
-Generated modules are compiled and inspected, never executed by this hosted service.
+Generated modules run only in the constrained child interpreter described below.
 """
 from __future__ import annotations
 
@@ -386,7 +386,7 @@ def _batch_prompt(request_text: str, tasks: list[dict[str, Any]],
         "and literal constants only. No top-level code execution. No eval, exec, compile, open, subprocess, "
         "sockets, shell commands, or network access. Imports are restricted to future, math, json, re, statistics, "
         "decimal, fractions, itertools, functools, operator, string, textwrap, random, and datetime. "
-        "Use context-provided interface metadata rather than importing existing Anjay 
+        "Use context-provided interface metadata rather than importing existing Anjay "
         "modules. Add small adapters; do not rewrite existing programs.\n\n"
         f"USER REQUEST:\n{request_text[:6000]}\n\n"
         f"EXISTING PROGRAMS (read and AST-inspected; read-only):\n{json.dumps(compact, ensure_ascii=False)[:14000]}\n\n"
