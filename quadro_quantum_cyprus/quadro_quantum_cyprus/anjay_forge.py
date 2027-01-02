@@ -23,6 +23,7 @@ from typing import Any
 import requests
 
 TASK_COUNT = 500
+FORGE_ARCHITECTURE_VERSION = "dependency-checks-v2"
 PHASE_COUNT = 20
 TASKS_PER_PHASE = 25
 BATCH_SIZE = 10
@@ -122,6 +123,7 @@ def configured_providers() -> list[dict[str, str]]:
 def provider_status() -> dict[str, Any]:
     providers = configured_providers()
     return {
+        "architecture_version": FORGE_ARCHITECTURE_VERSION,
         "configured_count": len(providers),
         "providers": [
             {"name": p["name"], "model": p["model"], "configured": True}
@@ -129,7 +131,7 @@ def provider_status() -> dict[str, Any]:
         ],
         "task_count": TASK_COUNT,
         "batch_size": BATCH_SIZE,
-        "safety": "Generated source is compiled and statically inspected, never executed by the hosted service.",
+        "safety": "Generated source is checked in a restricted child process. This is not a hardened sandbox.",
     }
 
 
