@@ -431,6 +431,13 @@ label{display:block}
     <small>+918303394060 for any review</small>
   </div>
 
+  <div id="account-panel" style="border:1px solid #31445c;border-radius:12px;padding:12px;display:grid;gap:8px">
+    <strong id="account-name">Guest mode</strong>
+    <small id="account-note">Memory is reserved for this browser session.</small>
+    <a id="google-login" href="/auth/google" hidden>Sign in with Google</a>
+    <button id="guest-mode" type="button" hidden>Continue as guest</button>
+    <button id="clear-memory" type="button">Clear my memory</button>
+  </div>
   <nav class="nav">
     <button class="active" data-page="overview">Overview</button>
     <button data-page="chat">AI Workspace</button>
@@ -869,15 +876,6 @@ document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));
 }));
 
-const sessionId=(()=>{
-  let id=localStorage.getItem('anjay.session');
-  if(!id){
-    id=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+'-'+Math.random());
-    localStorage.setItem('anjay.session',id);
-  }
-  return id;
-})();
-
 async function loadHealth(){
   try{
     const r=await fetch('/api/health');
@@ -1120,7 +1118,7 @@ $('#chatform').addEventListener('submit',async e=>{
 
     const r=await fetch(endpoint,{
       method:'POST',
-      headers:{'Content-Type':'application/json','X-Anjay-Session':sessionId},
+      headers:{'Content-Type':'application/json'},
       body:JSON.stringify(payload)
     });
 
@@ -1666,5 +1664,6 @@ function typeChatMessage(element, message) {
 }
 </script>
 <script type="module" src="/static/stockfish-mode.js"></script>
+<script src="/static/account.js" defer></script>
 </body>
 </html>

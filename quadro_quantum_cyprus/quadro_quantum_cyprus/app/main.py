@@ -40,6 +40,8 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 os.environ.setdefault("SM19_OUTPUT_DIR", str(MEDIA_DIR))
 
 app = FastAPI(title="Quadro Quantum Cyprus | Anjay AI")
+import auth_memory
+auth_memory.install(app, BASE_DIR)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 
@@ -603,21 +605,17 @@ def news():
     return {"source": "BBC News", "headlines": news_reply()}
 
 @app.get("/api/memory/stats")
-def memory_stats(x_anjay_session: Optional[str] = Header(default=None)):
-    memory = get_memory_engine(x_anjay_session)
-    if memory is None:
-        return {"available": False}
-    stats = memory.memory_stats()
-    return {"available": True, "permanent_count": stats.get("permanent_count", 0),
-            "conversation_count": stats.get("conversation_count", 0),
-            "minute_count": stats.get("minute_count", 0),
-            "storage_note": "This Render instance uses local ephemeral storage; memory may reset after a restart or redeploy."}
+def memory_stats(request: Request):
+    owner = auth_memory.principal(request)
+    return {"available": True, "conversation_count": auth_memory.count(owner),
+            "signed_in": owner.startswith("user:"),
+            "storage_note": "Memory persists across deploys only when ANJAY_MEMORY_DB is on persistent storage."}
 
 @app.post("/api/chat")
-def chat(body: ChatRequest, x_anjay_session: Optional[str] = Header(default=None)):
+def chat(body: ChatRequest, request: Request):
     prompt = body.message.strip()
-    session_id = _session_key(x_anjay_session)
-    memory_context = _memory_context(session_id, prompt)
+    owner = auth_memory.principal(request)
+    memory_context = auth_memory.context(owner)
     full_prompt = SYSTEM_PROMPT
     if memory_context:
         full_prompt += "\n\n" + memory_context
@@ -634,17 +632,17 @@ def chat(body: ChatRequest, x_anjay_session: Optional[str] = Header(default=None
         else:
             reply, route = general_chat_reply(full_prompt)
 
-    _remember_exchange(session_id, prompt, reply)
-    return {"reply": reply, "route": route, "session_id": session_id}
+    auth_memory.remember(owner, prompt, reply)
+    return {"reply": reply, "route": route}
 
 @app.post("/api/code")
-def code(body: CodeRequest, x_anjay_session: Optional[str] = Header(default=None)):
-    session_id = _session_key(x_anjay_session)
-    context = _memory_context(session_id, body.prompt)
+def code(body: CodeRequest, request: Request):
+    owner = auth_memory.principal(request)
+    context = auth_memory.context(owner)
     prompt = body.prompt if not context else context + "\n\n" + body.prompt
     generated, provider = generate_code_with_original_fallback(prompt)
-    _remember_exchange(session_id, body.prompt, generated)
-    return {"reply": generated, "route": f"Code generation / {provider}", "session_id": session_id}
+    auth_memory.remember(owner, body.prompt, generated)
+    return {"reply": generated, "route": f"Code generation / {provider}"}
 
 @app.get("/api/forge/status")
 def forge_status():
