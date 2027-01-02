@@ -35,7 +35,7 @@ EXCLUDED_DIRS = {
 }
 SAFE_IMPORTS = {
     "__future__", "math", "json", "re", "statistics", "decimal", "fractions",
-    "itertools", "collections", "typing", "enum", "functools", "operator",
+    "itertools", "functools", "operator",
     "string", "textwrap", "random", "datetime",
 }
 FORBIDDEN_IMPORTS = {
@@ -385,8 +385,8 @@ def _batch_prompt(request_text: str, tasks: list[dict[str, Any]],
         "from context.get('dependency_results', {}). Keep module-level statements to imports, docstring, "
         "and literal constants only. No top-level code execution. No eval, exec, compile, open, subprocess, "
         "sockets, shell commands, or network access. Imports are restricted to future, math, json, re, statistics, "
-        "decimal, fractions, itertools, collections, typing, enum, functools, operator, string, textwrap, "
-        "random, and datetime. Use context-provided interface metadata rather than importing existing Anjay "
+        "decimal, fractions, itertools, functools, operator, string, textwrap, random, and datetime. "
+        "Use context-provided interface metadata rather than importing existing Anjay 
         "modules. Add small adapters; do not rewrite existing programs.\n\n"
         f"USER REQUEST:\n{request_text[:6000]}\n\n"
         f"EXISTING PROGRAMS (read and AST-inspected; read-only):\n{json.dumps(compact, ensure_ascii=False)[:14000]}\n\n"
@@ -756,7 +756,7 @@ from pathlib import Path
 
 SAFE_IMPORTS = {
     "__future__", "math", "json", "re", "statistics", "decimal", "fractions",
-    "itertools", "collections", "typing", "enum", "functools", "operator",
+    "itertools", "functools", "operator",
     "string", "textwrap", "random", "datetime",
 }
 ORIGINAL_IMPORT = builtins.__import__
