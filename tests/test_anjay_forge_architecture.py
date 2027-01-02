@@ -23,6 +23,10 @@ def source(value):
     return f'def run(context):\n    return {{"value": {value}}}\n'
 
 
+def checks():
+    return [{"input": {"n": n}, "expect": {"value": n}} for n in (1, 2)]
+
+
 class ForgeArchitectureTests(unittest.TestCase):
     def test_waves_order_dependencies_and_reject_invalid_graphs(self):
         waves = forge._dependency_waves([task(3, [2]), task(1), task(2, [1]), task(4)])
@@ -53,9 +57,9 @@ class ForgeArchitectureTests(unittest.TestCase):
         def respond(provider, prompt, max_tokens):
             calls.append((provider["name"], prompt))
             if provider["name"] == "First":
-                return json.dumps({"files": [{"id": 1, "code": source(1)},
+                return json.dumps({"files": [{"id": 1, "code": source(1), "checks": checks()},
                                              {"id": 2, "code": "import os"}]})
-            return json.dumps({"files": [{"id": 2, "code": source(2)}]})
+            return json.dumps({"files": [{"id": 2, "code": source(2), "checks": checks()}]})
 
         counts = {}
         with patch.object(forge, "_call_provider", side_effect=respond):
@@ -69,6 +73,32 @@ class ForgeArchitectureTests(unittest.TestCase):
         self.assertNotIn('"id": 1,', calls[1][1])
         self.assertTrue(warnings)
         self.assertEqual(counts, {"First": 1, "Second": 1})
+
+    def test_truncated_batches_are_split(self):
+        sizes = []
+
+        def respond(provider, prompt, max_tokens):
+            requested = json.loads(prompt.split("TASKS:\n", 1)[1])
+            sizes.append(len(requested))
+            if len(requested) > 1:
+                return '{"files":'
+            return json.dumps({"files": [{"id": requested[0]["id"], "code": source(1), "checks": checks()}]})
+
+        with patch.object(forge, "_call_provider", side_effect=respond):
+            code, owners, _ = forge._generate_batch(
+                0, [task(1), task(2)], "test", {"files": []}, [{"name": "Test"}], {}
+            )
+        self.assertEqual(sizes, [2, 1, 1])
+        self.assertEqual(set(code), {1, 2})
+        self.assertEqual(len(owners), 2)
+
+    def test_network_failures_do_not_multiply_requests(self):
+        with patch.object(forge, "_call_provider", side_effect=OSError("offline")) as call:
+            code, _, _ = forge._generate_batch(
+                0, [task(1), task(2)], "test", {"files": []}, [{"name": "Test"}], {}
+            )
+        self.assertEqual(code, {})
+        self.assertEqual(call.call_count, 1)
 
     def test_runtime_blocks_dependents_of_placeholders(self):
         tasks = [task(2, [1]), task(1)]
@@ -85,6 +115,69 @@ class ForgeArchitectureTests(unittest.TestCase):
             message = forge._provider_error({"name": "Gemini"}, RuntimeError("key example-secret"))
         self.assertNotIn("example-secret", message)
 
+    def test_success_labels_and_duplicate_vectors_are_rejected(self):
+        self.assertTrue(forge._validate_checks([{"input": {}, "expect": {"status": "success"}}],
+                                               "public interface contract"))
+        self.assertTrue(forge._validate_checks([checks()[0], checks()[0]], "core operation"))
+        self.assertEqual(forge._validate_checks(checks(), "core operation"), [])
+
+    def test_functional_checks_reject_a_smoke_only_implementation(self):
+        item = task(1)
+        item["checks"] = checks()
+        with tempfile.TemporaryDirectory() as temporary:
+            report = forge._execute_generated_package(
+                Path(temporary), [item], {1: source(1)}, "test", {"files": []}
+            )
+        self.assertEqual(report["failed"], 1)
+        self.assertEqual(report["functional_verified"], 0)
+        self.assertIn("Functional check 2", report["rows"][0]["error"])
+
+    def test_functional_checks_verify_real_outputs(self):
+        item = task(1)
+        item["checks"] = checks()
+        code = 'def run(context):\n    return {"value": context["input"]["n"]}\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            report = forge._execute_generated_package(
+                Path(temporary), [item], {1: code}, "test", {"files": []}
+            )
+        self.assertEqual(report["functional_verified"], 1)
+        self.assertEqual(report["rows"][0]["checks_run"], 2)
+
+    def test_checked_modules_must_read_declared_dependencies(self):
+        items = [task(1), task(2, [1])]
+        items[1]["checks"] = checks()
+        code = 'def run(context):\n    return {"value": context["input"]["n"]}\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            report = forge._execute_generated_package(
+                Path(temporary), items, {1: source(1), 2: code}, "test", {"files": []}
+            )
+        self.assertEqual(report["failed"], 1)
+        self.assertIn("Required dependency results were not read", report["rows"][1]["error"])
+
+    def test_simple_classes_work_in_restricted_runtime(self):
+        code = (
+            'class Counter:\n'
+            '    def __init__(self, value):\n'
+            '        self.value = value\n'
+            '    def doubled(self):\n'
+            '        return self.value * 2\n'
+            'def run(context):\n'
+            '    return {"value": Counter(context["input"]["n"]).doubled()}\n'
+        )
+        self.assertEqual(forge._validate_generated_code(code, "part_001.py"), [])
+        item = task(1)
+        item["checks"] = [{"input": {"n": n}, "expect": {"value": n * 2}} for n in (1, 2)]
+        with tempfile.TemporaryDirectory() as temporary:
+            report = forge._execute_generated_package(Path(temporary), [item], {1: code}, "test", {"files": []})
+        self.assertEqual(report["functional_verified"], 1, report)
+        unsafe = "class Child(Base):\n    pass\ndef run(context):\n    return {}\n"
+        self.assertTrue(forge._validate_generated_code(unsafe, "part_001.py"))
+
+    def test_native_driver_requests_fail_early(self):
+        with self.assertRaisesRegex(ValueError, "native device driver"):
+            forge.start_build("make graphic driver for Windows XP", ".", ".")
+        self.assertIsNone(forge._unsupported_target("Build a Python graphics driver simulator"))
+
     def test_full_plan_uses_phase_contracts_and_is_acyclic(self):
         tasks = forge._make_tasks("Build a test service", forge.PHASE_FALLBACKS)
         self.assertEqual(len(tasks), 500)
@@ -98,7 +191,14 @@ class ForgeArchitectureTests(unittest.TestCase):
         def generate(index, batch, request, inventory, providers, counts, context):
             for item in batch:
                 self.assertTrue(set(item["requires"]).issubset(context))
-            values = {item["id"]: source(item["id"]) for item in batch}
+                item["checks"] = checks()
+            values = {item["id"]: (
+                'def run(context):\n'
+                '    for key in context["dependency_results"]:\n'
+                '        assert context["dependency_results"][key]["value"] == 1\n'
+                '    return {"value": context["input"]["n"]}\n'
+            )
+                      for item in batch}
             seen.update(values)
             return values, {key: "Test" for key in values}, []
 
@@ -121,6 +221,8 @@ class ForgeArchitectureTests(unittest.TestCase):
                 with zipfile.ZipFile(job / "anjay_forge_500.zip") as archive:
                     self.assertIn("manifest.json", archive.namelist())
                     self.assertIn("parts/part_500.py", archive.namelist())
+                    report = json.loads(archive.read("compile_report.json"))
+                    self.assertEqual(report["functional_verified"], 500)
         self.assertEqual(len(seen), 500)
 
 
