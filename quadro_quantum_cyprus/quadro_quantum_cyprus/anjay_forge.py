@@ -663,41 +663,65 @@ def _build_zip(job_dir: Path, request_text: str, tasks: list[dict[str, Any]],
     )
     (package / "README.md").write_text(readme, encoding="utf-8")
 
-    runner = '''"""Review-first sequential runner. Inspect generated code before running."""
-import importlib
+    restricted_source = job_dir / "runtime_check" / "restricted_runner.py"
+    if restricted_source.is_file():
+        (package / "restricted_runner.py").write_text(
+            restricted_source.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+    (package / "runtime_input.json").write_text(
+        json.dumps({"tasks": tasks, "request": request_text[:6000]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    runner = '''"""Run the package with the same restricted Forge smoke-test interpreter."""
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-MANIFEST = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+
+def _limits():
+    if os.name != "posix":
+        return
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_CPU, (45, 45))
+        resource.setrlimit(resource.RLIMIT_AS, (384 * 1024 * 1024, 384 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (2 * 1024 * 1024, 2 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
+    except Exception:
+        pass
 
 def main():
-    results = {}
-    for task in MANIFEST["tasks"]:
-        part_name = task["file"][:-3]
-        module = importlib.import_module("parts." + part_name)
-        missing = [name for name in task["requires"] if name not in results]
-        if missing:
-            raise RuntimeError(f"Missing prerequisites for {part_name}: {missing}")
-        dependency_results = {name: results[name] for name in task["requires"]}
-        context = {
-            "task_id": task["id"],
-            "task": task,
-            "request": MANIFEST.get("request", ""),
-            "results": results,
-            "dependency_results": dependency_results,
-        }
-        value = module.run(context)
-        if not isinstance(value, dict):
-            raise TypeError(f"{part_name}.run(context) must return a dictionary")
-        results[part_name] = value
-        print(f"[{task['id']:03d}/500] {task['phase']} :: {task['role']} -> {value.get('status', 'completed')}")
-    output = ROOT / "run_results.json"
-    output.write_text(json.dumps(results, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    print(f"Results written to {output}")
+    command = [
+        sys.executable, "-I", str(ROOT / "restricted_runner.py"),
+        str(ROOT), str(ROOT / "runtime_input.json"),
+    ]
+    result = subprocess.run(
+        command, cwd=str(ROOT), capture_output=True, text=True, timeout=65,
+        env={"PYTHONIOENCODING": "utf-8", "PYTHONHASHSEED": "0"},
+        preexec_fn=_limits if os.name == "posix" else None, check=False,
+    )
+    report_path = ROOT / "runtime_report.json"
+    if report_path.is_file():
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        print("Runtime smoke tests: {}/{} passed; {} failed; {} not implemented.".format(
+            report.get("passed", 0), report.get("total", 0),
+            report.get("failed", 0), report.get("not_implemented", 0),
+        ))
+        for row in report.get("rows", []):
+            if row.get("status") == "failed":
+                print("\nPART {}: {}\n{}".format(
+                    row.get("id"), row.get("error", ""), row.get("traceback", "")
+                ))
+        return 0 if report.get("failed", 0) == 0 else 1
+    print(result.stderr or result.stdout or "Restricted runtime produced no report.")
+    return result.returncode or 1
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
 '''
     (package / "run_all.py").write_text(runner, encoding="utf-8")
     archive_path = job_dir / "anjay_forge_500.zip"
